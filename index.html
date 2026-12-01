@@ -789,6 +789,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Paiement à placer :$/, 'Payment to place:'],
+  [/^Transfert depuis (.+) pour (.+)$/, 'Transfer from $1 for $2'],
   [/^(.+) BIF payés sur le Compte total sont à placer sur un de vos comptes\.$/, '$1 BIF paid on the Total account must be placed on one of your accounts.'],
   [/^Indiquez de quel compte l'argent est parti : vous ne pourrez pas payer d'autre bénéficiaire avant\.$/, 'Say which account the money came from: you cannot pay another beneficiary before that.'],
   [/^Placez d'abord les (.+) BIF payés sur le Compte total$/, 'First place the $1 BIF paid on the Total account'],
@@ -1178,7 +1180,7 @@ async function updateTransaction(id, fields){
   return run(sb.from('transactions').update(patch).eq('id', id), 'Transaction modifiée');
 }
 function markPayee(id){
-  if(isBuja() && aPlacer() > 0){ toast(`Placez d'abord les ${fmt(aPlacer(),0)} BIF payés sur le Compte total`, 'bad'); openModal('mv','VERS_TOTAL'); return; }
+  if(isBuja() && aPlacer() > 0){ toast(`Placez d'abord les ${fmt(aPlacer(),0)} BIF payés sur le Compte total`, 'bad'); openPlacement(); return; }
   if(!state.comptesErr && comptesActifs().length){ openModal('pay', id); return; }
   if(isBuja()){ toast("Ajoutez d'abord vos comptes dans « Mes comptes » : chaque paiement est retiré du compte utilisé.", 'bad'); setPage('comptes'); return; }
   const t = state.transactions.find(x=>x.id===id);
@@ -1824,10 +1826,18 @@ function montantVersTotal(){ return versTotal().filter(m=>m.statut!=='ATTENTE').
 /* what is still missing on the Compte total (payments not yet matched by a transfer from a real account) */
 function soldeCompteTotal(){ return montantVersTotal() - montantPaiementsTotal(); }
 function ecartTotal(){ return Math.max(0, -soldeCompteTotal()); }
-function aPlacer(){ return Math.max(0, montantPaiementsTotal() - versTotal().reduce((a,m)=>a+(+m.montant||0),0)); }
+function paiementsAPlacer(){ return paiementsTotal().filter(t=>!versTotal().some(m=>m.transaction_id===t.id)); }
+function aPlacer(){
+  const due = paiementsAPlacer().reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0);
+  const loose = versTotal().filter(m=>!m.transaction_id).reduce((a,m)=>a+(+m.montant||0),0);
+  return Math.max(0, due - loose);
+}
+/* next payment to place: the oldest Compte total payment without its placement */
+function nextAPlacer(){ return paiementsAPlacer().sort((a,b)=>String(a.valide_le).localeCompare(String(b.valide_le)))[0]; }
+function openPlacement(){ const t = nextAPlacer(); openModal('mv', t ? 'VERS_TOTAL|' + t.id : 'VERS_TOTAL'); }
 function placerBanner(){
   const x = aPlacer(); if(!x || !isBuja()) return '';
-  return `<div class="msg bad toomuch" style="cursor:pointer;" onclick="openModal('mv','VERS_TOTAL')">${ic('alert')}<span><b>${fmt(x,0)} BIF payés sur le Compte total sont à placer sur un de vos comptes.</b> Indiquez de quel compte l'argent est parti : vous ne pourrez pas payer d'autre bénéficiaire avant. <button class="linkbtn">Placer maintenant</button></span></div>`;
+  return `<div class="msg bad toomuch" style="cursor:pointer;" onclick="openPlacement()">${ic('alert')}<span><b>${fmt(x,0)} BIF payés sur le Compte total sont à placer sur un de vos comptes.</b> Indiquez de quel compte l'argent est parti : vous ne pourrez pas payer d'autre bénéficiaire avant. <button class="linkbtn">Placer maintenant</button></span></div>`;
 }
 function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0) + soldeCompteTotal(); }
 /* best guess of the account used to pay a beneficiary: same name as the payout channel, else the last one used */
@@ -1876,7 +1886,7 @@ function pageComptes(){
   const PT = paiementsTotal(), VT = versTotal(), sCT = soldeCompteTotal();
   const ctLines = [
     ...PT.map(t=>({ ts:t.valide_le, d:t.date, label:`Payé à ${t.beneficiaire}${t.mode_reception?`, ${t.mode_reception}`:''}${+t.frais_paiement_bif?`, frais ${fmt(t.frais_paiement_bif,0)}`:''}`, amt:-((+t.montant_bif||0)+(+t.frais_paiement_bif||0)) })),
-    ...VT.map(m=>{ const de = compteById(m.compte_de); return { ts:m.created_at, d:m.date, pend:m.statut==='ATTENTE', by:m.statut==='OK'?m.valide_par:'', label:`Transfert depuis ${de?de.nom:'?'}${m.note?` (${m.note})`:''}`, amt:+m.montant }; }),
+    ...VT.map(m=>{ const de = compteById(m.compte_de), tx = m.transaction_id && state.transactions.find(x=>x.id===m.transaction_id); return { ts:m.created_at, d:m.date, pend:m.statut==='ATTENTE', by:m.statut==='OK'?m.valide_par:'', label:`Transfert depuis ${de?de.nom:'?'}${tx?` pour ${tx.beneficiaire}`:''}${m.note?` (${m.note})`:''}`, amt:+m.montant }; }),
   ].sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
   const totalLine = ctLines.length ? `<details class="need acct">
       <summary><span class="need-k">${ic('coins')}<b>Compte total</b><span class="sub">${sCT < 0 ? 'Payé sur un autre moyen, à régulariser' : 'Régularisé'}</span></span><span class="need-v ${sCT<0?'cell-bad':''}">${fmt(sCT,0)} BIF</span></summary>
@@ -1922,10 +1932,13 @@ function modalComptes(m){
       </form>`;
   }
   if(m.type==='mv'){
-    const t = m.id || 'TRANSFERT';
+    const [t, txid] = String(m.id || 'TRANSFERT').split('|');
+    const ptx = txid && state.transactions.find(x=>x.id===txid);
+    const pAmt = ptx ? (+ptx.montant_bif||0) + (+ptx.frais_paiement_bif||0) : 0;
     return `
       <h2>${t==='TRANSFERT' ? 'Transfert entre comptes' : t==='VERS_TOTAL' ? 'Transfert vers le Compte total' : 'Entrée ou sortie d\'argent'}</h2>
-      <form id="mvForm" autocomplete="off">
+      <form id="mvForm" autocomplete="off" data-tx="${ptx ? ptx.id : ''}">
+        ${ptx ? `<div class="msg" style="margin:0 0 12px;">${ic('send')}<span>Paiement à placer : <b>${esc(ptx.beneficiaire)}</b>, ${esc(ptx.mode_reception||'')}, ${fmt(pAmt,0)} BIF</span></div>` : ''}
         <p class="sub vt-hint" style="margin:0 0 14px;">Pour un bénéficiaire payé sur le Compte total avec l'argent d'un de vos comptes : retirez ce montant du compte d'où il est vraiment parti. Le total ne change pas, seuls les comptes sont remis à jour.</p>
         <div class="grid2">
           <div class="field"><label for="m-t">Opération</label><select id="m-t" name="type">
@@ -1935,7 +1948,7 @@ function modalComptes(m){
             <option value="VERS_TOTAL" ${t==='VERS_TOTAL'?'selected':''}>Vers le Compte total (régulariser)</option></select></div>
           <div class="field" data-for="de"><label for="m-de">${t==='VERS_TOTAL' ? "Compte d'où l'argent est parti" : 'Depuis le compte'}</label><select id="m-de" name="de">${compteOptions('', false)}</select></div>
           <div class="field" data-for="vers"><label for="m-vers">Vers le compte</label><select id="m-vers" name="vers">${compteOptions(comptesActifs()[1] ? comptesActifs()[1].id : '', false)}</select></div>
-          <div class="field"><label for="m-m">Montant (BIF)</label><input id="m-m" name="montant" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" required placeholder="Ex. 1000000" value="${t==='VERS_TOTAL' && (aPlacer() || ecartTotal()) > 0 ? (aPlacer() || ecartTotal()) : ''}"></div>
+          <div class="field"><label for="m-m">Montant (BIF)</label><input id="m-m" name="montant" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" required placeholder="Ex. 1000000" value="${ptx ? pAmt : (t==='VERS_TOTAL' && (aPlacer() || ecartTotal()) > 0 ? (aPlacer() || ecartTotal()) : '')}" ${ptx ? 'readonly' : ''}></div>
           <div class="field" data-for="de"><label for="m-f">Frais (BIF)</label><input id="m-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Retirés du compte de départ en plus du montant.</span></div>
         </div>
         <div class="field"><label for="m-n">Note</label><input id="m-n" name="note" placeholder="Ex. retrait pour payer COOPEC, dépôt cash…"></div>
@@ -1973,6 +1986,7 @@ async function archiveCompte(id){
   if(ok){ state.modal = null; render(); }
 }
 async function saveMouvement(f){
+  if(!f.transaction_id) delete f.transaction_id;
   if(!(f.montant > 0)){ toast('Saisissez un montant valide', 'bad'); return false; }
   if(f.type==='TRANSFERT' && f.compte_de===f.compte_vers){ toast('Choisissez deux comptes différents', 'bad'); return false; }
   const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
@@ -1988,7 +2002,7 @@ async function savePayment(id, compte, frais){
   if(!state.comptesErr){ patch.paye_depuis = compte || null; patch.frais_paiement_bif = Math.round(frais||0); }
   const ok = await run(sb.from('transactions').update(patch).eq('id', id), 'Transaction marquée payée');
   if(ok){
-    state.modal = (isBuja() && !compte && aPlacer() > 0) ? { type:'mv', id:'VERS_TOTAL' } : null;
+    state.modal = (isBuja() && !compte && aPlacer() > 0) ? { type:'mv', id:'VERS_TOTAL|' + id } : null;
     render();
     if(state.modal) toast("Indiquez maintenant de quel compte l'argent est parti");
   }
@@ -2019,7 +2033,7 @@ function attachComptesHandlers(){
     mf.onsubmit = async (e)=>{
       e.preventDefault();
       const fd = new FormData(mf), t = fd.get('type'), btn = mf.querySelector('button[type=submit]'); btn.disabled = true;
-      const ok = await saveMouvement({ type:t, compte_de: t==='ENTREE' ? null : fd.get('de'), compte_vers: (t==='SORTIE' || t==='VERS_TOTAL') ? null : fd.get('vers'),
+      const ok = await saveMouvement({ type:t, transaction_id: (t==='VERS_TOTAL' && mf.dataset.tx) ? mf.dataset.tx : null, compte_de: t==='ENTREE' ? null : fd.get('de'), compte_vers: (t==='SORTIE' || t==='VERS_TOTAL') ? null : fd.get('vers'),
         montant: Math.round(parseNum(fd.get('montant'))), frais: t==='ENTREE' ? 0 : Math.round(parseNum(fd.get('frais'))||0), note:String(fd.get('note')||'').trim()||null });
       if(!ok) btn.disabled = false;
     };
