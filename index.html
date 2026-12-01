@@ -679,6 +679,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Choisissez un autre compte ou demandez à un admin de valider vos entrées d'argent.":'Choose another account or ask an admin to validate your money entries.',
+});
+Object.assign(EN, {
   'Total, pas encore envoyé à Bujumbura':'Total, not yet sent to Bujumbura','Argent encore chez chaque agent':'Money still with each agent',
 });
 Object.assign(EN, {
@@ -783,6 +786,11 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Solde insuffisant : (.+) a (.+) BIF, il faut (.+) BIF\.$/, 'Insufficient balance: $1 has $2 BIF, $3 BIF needed.'],
+  [/^Solde insuffisant : (.+) a (.+) BIF$/, 'Insufficient balance: $1 has $2 BIF'],
+  [/^(.+) : (.+) BIF disponibles, il restera (.+) BIF\.$/, '$1: $2 BIF available, $3 BIF will remain.'],
+  [/^Compte total : (.+) BIF \(moyen différent de mes comptes\)$/, 'Total account: $1 BIF (channel is none of my accounts)'],
+  [/^Solde insuffisant \((.+) BIF disponibles\)\. Confirmer quand même \?$/, 'Insufficient balance ($1 BIF available). Confirm anyway?'],
   [/^Transfert de (.+) vers le Compte total(.*)$/, (m,a,b)=>`Transfer from ${a} to the Total account${b.replace(', frais ',', fees ')}`],
   [/^(\d+) nouvelle\(s\) décision\(s\) sur vos montants$/, '$1 new decision(s) on your amounts'],
   [/^: (\d+) validé\(s\), (\d+) refusé\(s\)\.$/, ': $1 validated, $2 refused.'],
@@ -1823,7 +1831,7 @@ function guessCompte(t){
   return last ? last.paye_depuis : '';
 }
 function compteOptions(sel, withNone, total){
-  return (total ? `<option value="" ${!sel?'selected':''}>Compte total (moyen différent de mes comptes)</option>` : withNone ? `<option value="">— Ne pas déduire d'un compte —</option>` : '') +
+  return (total ? `<option value="" ${!sel?'selected':''}>Compte total : ${fmt(soldeTotal(),0)} BIF (moyen différent de mes comptes)</option>` : withNone ? `<option value="">— Ne pas déduire d'un compte —</option>` : '') +
     comptesActifs().map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nom)} (${fmt(compteSolde(c),0)} BIF)</option>`).join('');
 }
 
@@ -1926,11 +1934,12 @@ function modalComptes(m){
     return `
       <h2>Marquer comme payée</h2>
       <p class="sub" style="margin:0 0 16px;">${esc(t.beneficiaire)}, ${esc(t.mode_reception||'')} ${esc(t.beneficiaire_tel||'')} : <b>${fmt(t.montant_bif,0)} BIF</b>.</p>
-      <form id="payForm" autocomplete="off" data-id="${t.id}">
+      <form id="payForm" autocomplete="off" data-id="${t.id}" data-bif="${+t.montant_bif||0}">
         <div class="grid2">
           <div class="field"><label for="p-c">Payé depuis le compte</label><select id="p-c" name="compte">${compteOptions(guessCompte(t), false, true)}</select><span class="hint">Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.</span></div>
           <div class="field"><label for="p-f">Frais de transaction (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de transfert payés par vous, s'il y en a.</span></div>
         </div>
+        <div class="convert-mini" id="paySummary"></div>
         <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}Confirmer le paiement</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
       </form>`;
   }
@@ -2000,8 +2009,26 @@ function attachComptesHandlers(){
   }
   const pf = document.getElementById('payForm');
   if(pf){
+    /* money available where the payment is taken from: the chosen account, or the whole total for the Compte total */
+    const check = ()=>{
+      const fd = new FormData(pf), cid = fd.get('compte'), c = cid && compteById(cid);
+      const need = (+pf.dataset.bif||0) + Math.round(parseNum(fd.get('frais'))||0);
+      const avail = Math.round(c ? compteSolde(c) : soldeTotal());
+      const where = c ? c.nom : tr('Compte total');
+      const box = document.getElementById('paySummary');
+      box.innerHTML = need > avail
+        ? `<div class="cell-bad"><b>${esc(tr(`Solde insuffisant : ${where} a ${fmt(avail,0)} BIF, il faut ${fmt(need,0)} BIF.`))}</b></div>${isBuja() ? `<div class="sub">${esc(tr('Choisissez un autre compte ou demandez à un admin de valider vos entrées d\'argent.'))}</div>` : ''}`
+        : `<div>${esc(tr(`${where} : ${fmt(avail,0)} BIF disponibles, il restera ${fmt(avail-need,0)} BIF.`))}</div>`;
+      return { need, avail, where };
+    };
+    pf.addEventListener('input', check); pf.addEventListener('change', check); check();
     pf.onsubmit = async (e)=>{
       e.preventDefault();
+      const k = check();
+      if(k.need > k.avail){
+        if(isBuja()){ toast(`Solde insuffisant : ${k.where} a ${fmt(k.avail,0)} BIF`, 'bad'); return; }
+        if(!ask(`Solde insuffisant (${fmt(k.avail,0)} BIF disponibles). Confirmer quand même ?`)) return;
+      }
       const fd = new FormData(pf), btn = pf.querySelector('button[type=submit]'); btn.disabled = true;
       const ok = await savePayment(pf.dataset.id, fd.get('compte'), parseNum(fd.get('frais'))||0);
       if(!ok) btn.disabled = false;
