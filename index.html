@@ -679,6 +679,11 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Compte total':'Total account','Compte total (moyen différent de mes comptes)':'Total account (channel is none of my accounts)',
+  "Paiements sur un moyen qui n'est pas un des comptes":'Payments on a channel that is none of the accounts',
+  "Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.":'The amount and fees are taken from this account. If the beneficiary receives on a channel that is none of your accounts (e.g. COOPEC), choose “Total account”: the total still goes down.',
+});
+Object.assign(EN, {
   'Nouvelles décisions des admins':"Admins' new decisions","J'ai vu":'Seen','Voir':'See','✓ Validé par':'✓ Validated by','✗ Refusé par':'✗ Refused by',
 });
 Object.assign(EN, {
@@ -1781,7 +1786,14 @@ async function refuseEntry(kind, id){
   else q = sb.from('ventes').update({ compte_id:null, compte_valide:true }).eq('id', id);
   run(q, 'Refusé');
 }
-function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0); }
+function comptesDepuis(){ return state.comptes.length ? state.comptes.map(c=>c.created_at).sort()[0] : null; }
+/* beneficiaries paid since the accounts exist without a specific account: they come off the "Compte total" */
+function paiementsTotal(){
+  const since = comptesDepuis(); if(!since) return [];
+  return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
+}
+function montantPaiementsTotal(){ return paiementsTotal().reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0); }
+function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0) - montantPaiementsTotal(); }
 /* best guess of the account used to pay a beneficiary: same name as the payout channel, else the last one used */
 function guessCompte(t){
   const cs = comptesActifs(); if(!cs.length) return '';
@@ -1789,12 +1801,13 @@ function guessCompte(t){
   const sm = splitMode(t.mode_reception), key = norm(sm.banque || sm.mode);
   const hit = key && (cs.find(c=>norm(c.nom)===key) || cs.find(c=>key.startsWith(norm(c.nom)) || norm(c.nom).startsWith(key)));
   if(hit) return hit.id;
+  if(isBuja()) return '';
   const last = state.transactions.filter(x=>x.paye_depuis && compteById(x.paye_depuis) && compteById(x.paye_depuis).actif)
     .sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le)))[0];
   return last ? last.paye_depuis : '';
 }
-function compteOptions(sel, withNone){
-  return (withNone ? `<option value="">— Ne pas déduire d'un compte —</option>` : '') +
+function compteOptions(sel, withNone, total){
+  return (total ? `<option value="" ${!sel?'selected':''}>Compte total (moyen différent de mes comptes)</option>` : withNone ? `<option value="">— Ne pas déduire d'un compte —</option>` : '') +
     comptesActifs().map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nom)} (${fmt(compteSolde(c),0)} BIF)</option>`).join('');
 }
 
@@ -1807,7 +1820,7 @@ function pageComptes(){
   const apres = total - aPayer;
   const since = cs.length ? cs.map(c=>c.created_at).sort()[0] : null;
   const sansCompteV = since ? state.ventes.filter(s=>!s.compte_id && s.created_at >= since).length : 0;
-  const sansCompteP = since ? state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && (t.valide_le||'') >= since).length : 0;
+  const sansCompteP = 0;
   const acts = `<div class="actions">
       ${actifs.length > 1 ? `<button class="btn gold" onclick="openModal('mv','TRANSFERT')">${ic('send')}Transfert entre comptes</button>` : ''}
       ${actifs.length ? `<button class="btn ghost" onclick="openModal('mv','ENTREE')">${ic('plus')}Entrée / sortie</button>` : ''}
@@ -1824,14 +1837,19 @@ function pageComptes(){
       <div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>
     </details>`;
   }).join('');
-  const body = actifs.length ? `<div class="needs">${list}
+  const PT = paiementsTotal(), mPT = montantPaiementsTotal();
+  const totalLine = PT.length ? `<details class="need acct">
+      <summary><span class="need-k">${ic('coins')}<b>Compte total</b><span class="sub">Paiements sur un moyen qui n'est pas un des comptes</span></span><span class="need-v cell-bad">−${fmt(mPT,0)} BIF</span></summary>
+      <ul>${PT.sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le))).slice(0,60).map(t=>`<li><span><span class="sub">${fmtLocalDate(t.valide_le, t.date)}</span> Payé à ${esc(t.beneficiaire)}${t.mode_reception?`, ${esc(t.mode_reception)}`:''}${+t.frais_paiement_bif?`, frais ${fmt(t.frais_paiement_bif,0)}`:''}</span><span class="strong cell-bad">−${fmt((+t.montant_bif||0)+(+t.frais_paiement_bif||0),0)}</span></li>`).join('')}</ul>
+    </details>` : '';
+  const body = actifs.length ? `<div class="needs">${list}${totalLine}
       <div class="need total"><span><b>Total disponible</b> <span class="sub">${actifs.length} compte${actifs.length>1?'s':''}</span></span><span class="need-v ${total<0?'cell-bad':''}">${fmt(total,0)} BIF</span></div></div>`
     : emptyState('wallet', 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec la somme qu\'il contient aujourd\'hui.');
   return `
     <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants saisis à Bujumbura comptent après votre validation.' : 'Chaque montant que vous saisissez compte après validation par un admin.'}</p></div>${acts}</div>
     <div class="kpis">
       ${kpi('Disponible', 'wallet', fmt(total,0), 'BIF', 'Total de tous les comptes', '', true)}
-      ${kpi('Payé aux bénéficiaires', 'send', fmt(state.transactions.filter(t=>t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis)).reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0),0), 'BIF', 'Retiré des comptes, frais compris')}
+      ${kpi('Payé aux bénéficiaires', 'send', fmt(state.transactions.filter(t=>t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis)).reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0) + montantPaiementsTotal(),0), 'BIF', 'Retiré des comptes, frais compris')}
       ${kpi('À payer', 'hourglass', fmt(aPayer,0), 'BIF', 'Bénéficiaires en attente')}
       ${kpi(apres >= 0 ? 'Reste après paiement' : 'Il manque', 'coins', fmt(Math.abs(apres),0), 'BIF', apres >= 0 ? 'Si tout est payé' : 'Vendre plus avant de tout payer', apres >= 0 ? 'cell-good' : 'cell-bad')}
     </div>
@@ -1887,7 +1905,7 @@ function modalComptes(m){
       <p class="sub" style="margin:0 0 16px;">${esc(t.beneficiaire)}, ${esc(t.mode_reception||'')} ${esc(t.beneficiaire_tel||'')} : <b>${fmt(t.montant_bif,0)} BIF</b>.</p>
       <form id="payForm" autocomplete="off" data-id="${t.id}">
         <div class="grid2">
-          <div class="field"><label for="p-c">Payé depuis le compte</label><select id="p-c" name="compte" required>${compteOptions(guessCompte(t) || (comptesActifs()[0]||{}).id, !isBuja())}</select><span class="hint">Le montant et les frais sont retirés de ce compte.</span></div>
+          <div class="field"><label for="p-c">Payé depuis le compte</label><select id="p-c" name="compte">${compteOptions(guessCompte(t), false, true)}</select><span class="hint">Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.</span></div>
           <div class="field"><label for="p-f">Frais du paiement (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de transfert payés par vous, s'il y en a.</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}Confirmer le paiement</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
