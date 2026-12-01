@@ -678,6 +678,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Vendu à Kenya :':'Sold to Kenya:','Pas encore validés':'Not yet validated',
+});
+Object.assign(EN, {
   'Montants à valider':'Amounts to validate','En attente de validation par un admin':'Awaiting validation by an admin','Valider':'Validate','Refuser':'Refuse',
   'Montant validé':'Amount validated','Refusé':'Refused','Enregistré : en attente de validation par un admin':'Saved: awaiting validation by an admin',
   'Les montants saisis à Bujumbura comptent après votre validation.':'Amounts entered in Bujumbura count after your validation.',
@@ -758,6 +761,7 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(\d+) envoi\(s\)$/, '$1 transfer(s)'],
   [/^(\d+) montant\(s\) saisi\(s\) à Bujumbura à valider$/, '$1 amount(s) entered in Bujumbura to validate'],
   [/^Nouveau compte (.+) \((.+)\) : solde de départ$/, 'New account $1 ($2): starting balance'],
   [/^Nouveau solde de départ pour (.+) \(actuel (.+)\)$/, 'New starting balance for $1 (current $2)'],
@@ -1270,7 +1274,7 @@ function vsGap(v){
   return { exp, pct: ((+v.recu_montant) - exp) / exp * 100 };
 }
 function gapNote(v){
-  const g = vsGap(v); if(!g) return '';
+  const g = seesMoney() && vsGap(v); if(!g) return '';
   const bad = Math.abs(g.pct) > 5;
   return `<div class="sub ${bad?'cell-bad':''}">${bad?'⚠ ':''}Attendu ≈ ${fmt(g.exp)} $, reçu ${fmt(v.recu_montant)} ${esc(v.recu_devise)} (écart ${g.pct>0?'+':''}${fmt(g.pct,1)} %)</div>`;
 }
@@ -1292,9 +1296,9 @@ function modalHtml(){
     const editing = !!v.recu_montant, sold = vsSoldQty(v);
     body = `
       <h2>${editing ? 'Modifier le montant reçu' : 'Confirmer la réception'}</h2>
-      <p class="sub" style="margin:0 0 16px;">Envoi de ${esc(v.agent_nom)} du ${fmtDate(v.date)} : ${fmt(v.montant_aed)} AED déclarés${v.methode_envoi||v.moyen ? `, par ${esc(v.methode_envoi||v.moyen)}` : ''}.</p>
+      <p class="sub" style="margin:0 0 16px;">Envoi de ${esc(v.agent_nom)} du ${fmtDate(v.date)}${seesMoney() ? ` : ${fmt(v.montant_aed)} AED déclarés` : ''}${v.methode_envoi||v.moyen ? `, par ${esc(v.methode_envoi||v.moyen)}` : ''}.</p>
       <form id="recvForm" autocomplete="off">
-        <div class="note" style="margin-bottom:14px;">L'agent a envoyé ${fmt(v.montant_aed)} AED, soit environ <b>${fmt(vsExpectedUsd(v))} $</b> (USD ou USDT).</div>
+${seesMoney() ? `        <div class="note" style="margin-bottom:14px;">L'agent a envoyé ${fmt(v.montant_aed)} AED, soit environ <b>${fmt(vsExpectedUsd(v))} $</b> (USD ou USDT).</div>` : ''}
         <div class="grid2">
           <div class="field"><label for="r-m">Montant reçu</label><input id="r-m" name="montant" type="text" pattern="[0-9][0-9 .,]*" autocomplete="off" step="0.01" min="0.01" required inputmode="decimal" value="${v.recu_montant ? esc(v.recu_montant) : ''}" placeholder="Ex. 1000"></div>
           <div class="field"><label for="r-d">Devise reçue</label><select id="r-d" name="devise" ${v.recu_montant && vsSoldQty(v) ? 'disabled' : ''}>${DEVISES_RECUES.map(d=>`<option ${ (v.recu_devise||'USDT')===d ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
@@ -1611,7 +1615,7 @@ function txGroupStats(items){
     ['Argent des clients', `${fmt(sum(act,'montant_aed'))} AED`],
     ['Frais', `${fmt(sum(act,'frais_aed'))} AED`, 'cell-gold'],
     ['Profit', (()=>{ const ps = act.map(txProfit).filter(p=>p.total!=null); return `${fmt(ps.reduce((a,p)=>a+p.total,0),0)} BIF (${ps.length}/${act.length} vendues)`; })(), 'cell-good'],
-  ].filter(([l])=>seesMoney() || (l!=='Frais' && l!=='Profit')));
+  ].filter(([l])=>seesMoney() || (l!=='Frais' && l!=='Profit' && l!=='Argent des clients')));
 }
 function vsGroupStats(items){
   const recu = items.filter(v=>v.statut==='RECU'), att = items.filter(v=>v.statut==='ENVOYE');
@@ -1619,8 +1623,8 @@ function vsGroupStats(items){
   const leftTxt = Object.entries(left).map(([d,q])=>`${fmt(q)} ${d}`).join(', ') || '0';
   const net = state.ventes.filter(x=>items.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.net_bif),0);
   return miniStats([
-    ['Reçu, confirmé', `${fmt(sum(recu,'montant_aed'))} AED`, 'cell-good'],
-    ['À confirmer', `${fmt(sum(att,'montant_aed'))} AED`, att.length?'cell-bad':''],
+    ['Reçu, confirmé', seesMoney() ? `${fmt(sum(recu,'montant_aed'))} AED` : `${recu.length} envoi(s)`, 'cell-good'],
+    ['À confirmer', seesMoney() ? `${fmt(sum(att,'montant_aed'))} AED` : `${att.length} envoi(s)`, att.length?'cell-bad':''],
     ['Reste à vendre', leftTxt],
     ['Ventes nettes', `${fmt(net,0)} BIF`, 'cell-gold'],
   ]);
@@ -1969,7 +1973,7 @@ function calebHistory(limit){
     const pend = l.kind==='mv' && l.m.statut==='ATTENTE';
     return `<li class="${pend?'pend':''}">
       <div class="ledger-l"><span class="sub">${fmtDT(l.ts)}</span><b>${esc(l.label)}</b>
-        ${l.kind==='send' ? `<span class="sub">${fmt(l.v.kenya_aed)} AED reçus, validé par ${esc(l.v.kenya_par||'Kenya')}</span>` : ''}
+        ${l.kind==='send' ? `<span class="sub">${seesMoney() ? `${fmt(l.v.kenya_aed)} AED reçus, validé par` : 'Validé par'} ${esc(l.v.kenya_par||'Kenya')}</span>` : ''}
         ${l.kind==='mv' && l.m.note ? `<span class="sub">${esc(l.m.note)}</span>` : ''}
         ${l.kind==='mv' && l.m.saisi_par ? `<span class="sub">Saisi par ${esc(l.m.saisi_par)}${l.m.confirme_par && l.m.confirme_par!==l.m.saisi_par ? `, confirmé par ${esc(l.m.confirme_par)}` : ''}</span>` : ''}
         ${pend ? `<span class="pill envoye">${ic('hourglass')}À confirmer</span>` : ''}
@@ -1987,9 +1991,9 @@ function kenyaBlock(v){
   const aedGap = (+v.kenya_aed) - (+v.montant_aed);
   if(isAgent()) return `<div class="kenya"><div>${ic('check')}<span>Reçu au Kenya par ${esc(v.kenya_par||'Kenya')} : ${fmt(v.kenya_aed)} AED</span></div>${Math.abs(aedGap) > 0.004 ? `<div class="cell-bad">⚠ Vous avez déclaré ${fmt(v.montant_aed)} AED (écart ${aedGap>0?'+':''}${fmt(aedGap)} AED)</div>` : ''}</div>`;
   return `<div class="kenya">
-    <div>${ic('send')}<span>Vendu à Kenya : ${fmt(v.kenya_aed)} AED reçus →</span></div>
+    <div>${ic('send')}<span>${seesMoney() ? `Vendu à Kenya : ${fmt(v.kenya_aed)} AED reçus →` : 'Vendu à Kenya :'}</span></div>
     <div><b>${fmt(v.kenya_kes)} KES × ${fmt(v.kenya_taux,4)} = ${fmt(v.kenya_bif,0)} BIF</b></div>
-    ${Math.abs(aedGap) > 0.004 ? `<div class="cell-bad">⚠ L'agent a déclaré ${fmt(v.montant_aed)} AED, Kenya a reçu ${fmt(v.kenya_aed)} AED (écart ${aedGap>0?'+':''}${fmt(aedGap)} AED)</div>` : ''}
+    ${seesMoney() && Math.abs(aedGap) > 0.004 ? `<div class="cell-bad">⚠ L'agent a déclaré ${fmt(v.montant_aed)} AED, Kenya a reçu ${fmt(v.kenya_aed)} AED (écart ${aedGap>0?'+':''}${fmt(aedGap)} AED)</div>` : ''}
     <div class="sub">Validé par ${esc(v.kenya_par||'Kenya')} le ${fmtDT(v.kenya_le)}, ajouté au compte de Kenya</div>
   </div>`;
 }
@@ -2028,7 +2032,7 @@ function pageCaleb(){
     <div class="kpis">
       ${soldeKpi()}
       ${kpi('À confirmer', 'hourglass', fmt(pendingBif(),0), 'BIF', `${pend.length} opération(s) saisie(s) par Kenya`, pend.length ? 'bad' : '')}
-      ${kpi('Envois chez Kenya', 'send', waiting.length, '', `${fmt(sum(waiting,'montant_aed'))} AED pas encore validés`)}
+      ${kpi('Envois chez Kenya', 'send', waiting.length, '', seesMoney() ? `${fmt(sum(waiting,'montant_aed'))} AED pas encore validés` : 'Pas encore validés')}
     </div>
     ${panel('Historique du compte', 'wallet', calebHistory(), { flush:true })}
     <div class="note" style="margin-top:14px;">Pour un bénéficiaire que Kenya a payé à votre demande, ouvrez la transaction et cliquez sur « Payée par Kenya » : elle passe en payée et le montant est déduit de ce que Kenya doit.</div>`;
@@ -2503,9 +2507,9 @@ function dashboardStaff(){
     ${isAdmin() && pendingValidations().length ? `<div class="msg bad toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${ic('alert')}<span><b>${pendingValidations().length} montant(s) saisi(s) à Bujumbura à valider</b> dans les comptes. <button class="linkbtn">Voir et valider</button></span></div>` : ''}
     <div class="kpis">
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
-      ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', fmt(sum(todayTx,'montant_aed'))+' AED')}
+      ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', seesMoney() ? fmt(sum(todayTx,'montant_aed'))+' AED' : fmt(sum(todayTx,'montant_bif'),0)+' BIF')}
       ${seesMoney() ? kpi("Frais aujourd'hui", 'coins', fmt(sum(todayTx,'frais_aed')), 'AED', '', 'gold') : ''}
-      ${kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', 'Depuis le début', (T.reste||0)>0?'bad':'good')}
+      ${seesMoney() ? kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', 'Depuis le début', (T.reste||0)>0?'bad':'good') : ''}
     </div>
     ${payoutNeedsPanel(state.transactions)}
     ${pend.length && isSuper() ? panel(`${pend.length} demande${pend.length>1?'s':''} d'accès en attente`, 'users', null, { cls:'flag-warn calm', right:`<button class="btn sm" onclick="setPage('users')">Voir les demandes</button>` }) : ''}
@@ -2623,7 +2627,7 @@ function pageTransactions(){
     </div>
     <div class="kpis">
       ${kpi('Transactions', 'list', act.length, '', `${act.filter(t=>t.statut==='EN_ATTENTE').length} à payer`)}
-      ${kpi('Argent des clients', 'coins', fmt(sum(act,'montant_aed')), 'AED', '')}
+      ${seesMoney() ? kpi('Argent des clients', 'coins', fmt(sum(act,'montant_aed')), 'AED', '') : ''}
       ${seesMoney() ? kpi('Frais', 'coins', fmt(sum(act,'frais_aed')), 'AED', '', 'gold') : ''}
       ${kpi('Versé au Burundi', 'send', fmt(sum(act,'montant_bif'),0), 'BIF', '')}
     </div>
@@ -2663,15 +2667,15 @@ function txList(list){
   const staff = isStaff();
   const table = `<div class="only-desk tblwrap"><table><thead><tr>
       <th>Date</th>${staff?'<th>Agent</th>':''}<th>Client</th><th>Bénéficiaire</th>
-      <th class="r">Montant</th><th class="r">Taux</th><th class="r">À verser</th>${staff && seesMoney()?'<th class="r">Profit</th>':''}<th>Statut</th><th></th>
+      ${seesMoney()?'<th class="r">Montant</th><th class="r">Taux</th>':''}<th class="r">À verser</th>${staff && seesMoney()?'<th class="r">Profit</th>':''}<th>Statut</th><th></th>
     </tr></thead><tbody>
     ${list.map(t=>`<tr>
       <td>${fmtLocalDate(t.created_at, t.date)}<div class="sub">${fmtTime(t.created_at)}</div></td>
       ${staff?`<td>${esc(t.agent_nom)}</td>`:''}
       <td>${esc(t.client)}${t.client_tel?`<div class="sub">${esc(t.client_tel)}</div>`:''}</td>
       <td><span class="strong">${esc(t.beneficiaire)}</span><div class="sub">${esc(t.mode_reception||'')} ${esc(t.beneficiaire_tel||'')}</div></td>
-      <td class="r">${fmt(t.montant_aed)} AED${seesMoney() ? `<div class="sub">+ ${fmt(t.frais_aed)} AED de frais</div>${t.methode_envoi?`<div class="sub">${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED</div>`:''}` : ''}</td>
-      <td class="r">${fmt(t.taux_usd_bif)}<div class="sub">÷ ${fmt(t.taux_aed_usd,4)}</div></td>
+      ${seesMoney() ? `<td class="r">${fmt(t.montant_aed)} AED<div class="sub">+ ${fmt(t.frais_aed)} AED de frais</div>${t.methode_envoi?`<div class="sub">${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED</div>`:''}</td>
+      <td class="r">${fmt(t.taux_usd_bif)}<div class="sub">÷ ${fmt(t.taux_aed_usd,4)}</div></td>` : ''}
       <td class="r bif">${fmt(t.montant_bif,0)} BIF</td>${staff && seesMoney()?`<td class="r">${profitCell(t)}</td>`:''}
       <td>${statusPill(TX_STATUTS, t.statut)}${validatedBy(t)}${paidFrom(t)}</td>
       <td><div class="actions">${txActions(t)}</div></td>
@@ -2684,7 +2688,7 @@ function txList(list){
         <div class="bif">${fmt(t.montant_bif,0)} BIF</div>
       </div>
       <div class="meta" style="margin-top:6px;">${fmtDT(t.created_at)}, client ${esc(t.client)}${staff?`, agent ${esc(t.agent_nom)}`:''}</div>
-      <div class="meta">${seesMoney() ? `${fmt(t.montant_aed)} AED + ${fmt(t.frais_aed)} AED de frais, taux ${fmt(t.taux_usd_bif)}${t.methode_envoi?`, ${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED`:''}` : `${fmt(t.montant_aed)} AED, taux ${fmt(t.taux_usd_bif)}`}</div>
+      ${seesMoney() ? `<div class="meta">${fmt(t.montant_aed)} AED + ${fmt(t.frais_aed)} AED de frais, taux ${fmt(t.taux_usd_bif)}${t.methode_envoi?`, ${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED`:''}</div>` : ''}
       ${staff && seesMoney() ? `<div class="profitline">Profit : ${profitCell(t)}</div>` : ''}
       ${validatedBy(t)}${paidFrom(t)}
       <div class="foot">${statusPill(TX_STATUTS, t.statut)}<div class="actions">${txActions(t)}</div></div>
@@ -2732,8 +2736,8 @@ function pageVersements(){
       <select data-bind="vsf.periode" aria-label="Période">${periodOptions(state.vsf.periode)}</select>
     </div>
     <div class="kpis">
-      ${kpi('Reçu, confirmé', 'check', fmt(recu), 'AED', '', 'good')}
-      ${kpi('Envoyé, à confirmer', 'hourglass', fmt(att), 'AED', '')}
+      ${seesMoney() ? kpi('Reçu, confirmé', 'check', fmt(recu), 'AED', '', 'good') : kpi('Reçu, confirmé', 'check', list.filter(v=>v.statut==='RECU').length, '', 'envoi(s)', 'good')}
+      ${seesMoney() ? kpi('Envoyé, à confirmer', 'hourglass', fmt(att), 'AED', '') : kpi('Envoyé, à confirmer', 'hourglass', list.filter(v=>v.statut==='ENVOYE').length, '', 'envoi(s)')}
       ${isStaff()
         ? kpi('Reste à vendre', 'wallet', stockText(), '', 'Argent reçu pas encore vendu')
         : kpi('Encore chez moi', 'wallet', fmt(chezMoi()), 'AED', 'Encaissé moins frais et envois', chezMoi()>0.004?'bad':'good')}
@@ -2755,12 +2759,16 @@ function openTxForVersement(){ return state.transactions.filter(t=>t.agent_id===
 function amountToSend(t){ return (+t.montant_aed) + (+t.frais_aed) - (+t.frais_envoi_aed||0); }
 function linkedTx(v){ return state.transactions.filter(t=>t.versement_id===v.id); }
 function linkedCount(v){ return linkedTx(v).length; }
+function vsAmount(v){
+  if(seesMoney()) return `${fmt(v.montant_aed)} AED`;
+  return v.recu_montant ? `${fmt(v.recu_montant)} ${esc(v.recu_devise||'')}` : 'À confirmer';
+}
 function linkedDetails(v){
   const l = linkedTx(v);
   if(!l.length) return `<div class="sub">0 transaction(s) liée(s)</div>`;
-  return `<details class="linked"><summary>${l.length} transaction(s) liée(s)</summary><ul>${l.map(t=>`<li><span>${esc(t.beneficiaire)}</span><span>${fmt(t.montant_aed)} AED</span></li>`).join('')}</ul></details>`;
+  return `<details class="linked"><summary>${l.length} transaction(s) liée(s)</summary><ul>${l.map(t=>`<li><span>${esc(t.beneficiaire)}</span><span>${seesMoney() ? `${fmt(t.montant_aed)} AED` : `${fmt(t.montant_bif,0)} BIF`}</span></li>`).join('')}</ul></details>`;
 }
-function vsFeeText(v){ return (+v.frais_envoi_aed>0) ? `${esc(v.methode_envoi||v.moyen||'')} −${fmt(v.frais_envoi_aed)} AED` : esc(v.moyen||''); }
+function vsFeeText(v){ return (+v.frais_envoi_aed>0 && seesMoney()) ? `${esc(v.methode_envoi||v.moyen||'')} −${fmt(v.frais_envoi_aed)} AED` : esc(v.moyen||''); }
 function vsActions(v){
   const a = [];
   const k = v.kenya_kes != null;
@@ -2784,15 +2792,15 @@ function vsList(list){
     </tr></thead><tbody>
     ${list.map(v=>`<tr>
       <td>${fmtLocalDate(v.created_at, v.date)}<div class="sub">${fmtTime(v.created_at)}</div></td>${staff?`<td>${esc(v.agent_nom)}</td>`:''}
-      <td class="r strong">${fmt(v.montant_aed)} AED${linkedDetails(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
+      <td class="r strong">${vsAmount(v)}${linkedDetails(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
       <td>${statusPill(VS_STATUTS, v.statut)}${v.confirme_par?`<div class="sub">${esc(v.confirme_par)}, ${fmtDT(v.confirme_le)}</div>`:''}</td>
       <td><div class="actions">${vsActions(v)}</div></td>
     </tr>`).join('')}
     </tbody></table></div>`;
   const cards = `<div class="cards">${list.map(v=>`
     <div class="tcard">
-      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}</div>
-      <div class="bif">${fmt(v.montant_aed)} AED</div></div>
+      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0 && seesMoney()?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}</div>
+      <div class="bif">${vsAmount(v)}</div></div>
       <div class="foot">${statusPill(VS_STATUTS, v.statut)}<div class="actions">${vsActions(v)}</div></div>
     </div>`).join('')}</div>`;
   return table + cards;
@@ -2911,7 +2919,7 @@ function pageStats(){
 }
 function exportCsv(list, name){
   if(!list.length){ toast('Rien à exporter sur cette sélection', 'bad'); return; }
-  const cols = [['date','Date'],['agent_nom','Agent'],['client','Client'],['client_tel','Tél. client'],['beneficiaire','Bénéficiaire'],['beneficiaire_tel','Numéro bénéficiaire'],['mode_reception','Mode'],['montant_aed','Montant AED'],['frais_aed','Frais AED'],['taux_aed_usd','Taux AED/USD'],['taux_usd_bif','Taux USD/BIF'],['montant_usd','Montant USD'],['montant_bif','Montant BIF'],['methode_envoi',"Méthode d'envoi"],['frais_envoi_aed',"Frais d'envoi AED"],['statut','Statut'],['valide_par','Validé par'],['valide_le','Validé le']];
+  const cols = [['date','Date'],['agent_nom','Agent'],['client','Client'],['client_tel','Tél. client'],['beneficiaire','Bénéficiaire'],['beneficiaire_tel','Numéro bénéficiaire'],['mode_reception','Mode'],['montant_aed','Montant AED'],['frais_aed','Frais AED'],['taux_aed_usd','Taux AED/USD'],['taux_usd_bif','Taux USD/BIF'],['montant_usd','Montant USD'],['montant_bif','Montant BIF'],['methode_envoi',"Méthode d'envoi"],['frais_envoi_aed',"Frais d'envoi AED"],['statut','Statut'],['valide_par','Validé par'],['valide_le','Validé le']].filter(([k])=>seesMoney() || !/aed|usd|taux|methode/.test(k));
   const cell = v => { const s = String(v ?? '').replace(/"/g,'""'); return /[;"\n]/.test(s) ? `"${s}"` : s; };
   const num = v => String(v ?? '').replace('.', ',');
   const lines = [cols.map(c=>cell(tr(c[1]))).join(';')].concat(list.map(t=>cols.map(([k])=>{
