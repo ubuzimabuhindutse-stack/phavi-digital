@@ -491,3 +491,6 @@ do $$ declare f text; begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
 end $$;
+
+-- ---------- Applied afterwards: auto-confirmed sign-ups and super administrator ----------
+-- (see migrations auto_confirm_signups and super_admin in the Supabase project)

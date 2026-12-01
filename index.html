@@ -676,6 +676,10 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Super administrateur':'Super administrator','Liste des comptes, en lecture seule.':'List of accounts, read only.','En attente':'Pending',
+  'Seul le super administrateur peut activer un compte, changer un rôle, un mot de passe ou supprimer un accès. Pour une demande, contactez-le.':'Only the super administrator can activate an account, change a role or a password, or remove access. Contact them for any request.',
+});
+Object.assign(EN, {
   'Compte à zéro':'Account at zero','Je dois à PHAVI':'I owe PHAVI',"Kenya a avancé de l'argent pour PHAVI":'Kenya advanced money for PHAVI','PHAVI me doit':'PHAVI owes me','Rien à rendre':'Nothing to return','Rien à payer':'Nothing to pay','Voir le compte':'See the account','Vous devez à PHAVI':'You owe PHAVI','PHAVI vous doit':'PHAVI owes you',
   'Shillings reçus, pas encore rendus en francs':'Shillings received, not yet returned in francs','Payé par Kenya avant de recevoir les shillings':'Paid by Kenya before receiving the shillings','Rien à régler':'Nothing to settle',
   'Remis à Bujumbura':'Given to Bujumbura','PHAVI a donné à Kenya':'PHAVI gave Kenya','Kenya a remis à PHAVI':'Kenya gave PHAVI',
@@ -943,6 +947,9 @@ function siteUrl(){ return location.origin + location.pathname; }
 function signupLink(){ return siteUrl() + '#inscription'; }
 function role(){ return state.profile ? state.profile.role : null; }
 function isAdmin(){ return role()==='ADMIN'; }
+/* the super admin alone manages accounts and resets; other admins see everything and run the operations */
+function isSuper(){ return isAdmin() && !!(state.profile && state.profile.super_admin); }
+function roleName(p){ return p.role==='ADMIN' && p.super_admin ? 'Super administrateur' : (ROLES[p.role]||p.role); }
 function isBuja(){ return role()==='BUJA'; }
 function isStaff(){ return isAdmin() || isBuja(); }
 function isAgent(){ return role()==='AGENT'; }
@@ -2125,7 +2132,7 @@ function navItems(){
   items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
   if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet' });
   items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
-  if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: pendingUsers().length });
+  if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
   return items;
 }
@@ -2160,7 +2167,7 @@ function renderInner(){
       <div class="side-lang">${langSwitch()}</div>
       <div class="me">
         <div class="avatar">${esc(initials(p.nom))}</div>
-        <div class="who"><b>${esc(p.nom)}</b><span>${esc(ROLES[p.role]||p.role)}</span></div>
+        <div class="who"><b>${esc(p.nom)}</b><span>${esc(roleName(p))}</span></div>
         <button class="iconbtn" onclick="refresh()" title="Actualiser" aria-label="Actualiser">${ic('refresh')}</button>
         <button class="iconbtn" onclick="signOut()" title="Se déconnecter" aria-label="Se déconnecter">${ic('logout')}</button>
       </div>
@@ -2183,7 +2190,7 @@ function renderInner(){
   <div class="sheet-bg" onclick="closeSheet(event)">
     <div class="sheet" role="dialog" aria-label="Menu">
       <div class="grab"></div>
-      <div class="me"><div class="avatar">${esc(initials(p.nom))}</div><div class="who"><b>${esc(p.nom)}</b><span>${esc(ROLES[p.role]||p.role)}</span></div></div>
+      <div class="me"><div class="avatar">${esc(initials(p.nom))}</div><div class="who"><b>${esc(p.nom)}</b><span>${esc(roleName(p))}</span></div></div>
       ${items.map(i=>`<button class="navlink ${state.page===i.id?'active':''}" onclick="setPage('${i.id}')">${ic(i.icon)}<span>${i.label}</span>${i.badge?`<span class="badge">${i.badge}</span>`:''}</button>`).join('')}
       <button class="navlink out" onclick="signOut()">${ic('logout')}<span>Se déconnecter</span></button>
     </div>
@@ -2428,7 +2435,7 @@ function dashboardStaff(){
       ${kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', 'Depuis le début', (T.reste||0)>0?'bad':'good')}
     </div>
     ${payoutNeedsPanel(state.transactions)}
-    ${pend.length && isAdmin() ? panel(`${pend.length} demande${pend.length>1?'s':''} d'accès en attente`, 'users', null, { cls:'flag-warn calm', right:`<button class="btn sm" onclick="setPage('users')">Voir les demandes</button>` }) : ''}
+    ${pend.length && isSuper() ? panel(`${pend.length} demande${pend.length>1?'s':''} d'accès en attente`, 'users', null, { cls:'flag-warn calm', right:`<button class="btn sm" onclick="setPage('users')">Voir les demandes</button>` }) : ''}
     ${aPayer.length
       ? `<h3 class="sectiontitle">${ic('hourglass')}Bénéficiaires à payer, agent par agent</h3>` + agentPanels(aPayer, 'tx', { cls:'flag-bad' })
       : panel('Tous les bénéficiaires sont payés', 'check', null, { cls:'calm' })}
@@ -2850,10 +2857,11 @@ function exportCsv(list, name){
 
 /* Users */
 function pageUsers(){
+  if(!isSuper()) return pageUsersReadOnly();
   const pending = pendingUsers();
   const others = state.profiles.filter(p=>p.statut!=='en_attente');
   const roleOptions = sel => Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${sel===k?'selected':''}>${v}</option>`).join('');
-  const userActions = u => u.id===state.profile.id ? '' : `
+  const userActions = u => u.id===state.profile.id || u.super_admin ? '' : `
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
       <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>`;
@@ -2878,7 +2886,7 @@ function pageUsers(){
         ${others.map(u=>`<tr>
           <td class="strong">${esc(u.nom)}${u.id===state.profile.id?' <span class="sub">(vous)</span>':''}</td>
           <td>${esc(u.email||'')}</td>
-          <td>${u.id===state.profile.id ? `<span class="pill role">${esc(ROLES[u.role])}</span>` : `<select style="height:36px;font-size:14px;min-width:190px;" onchange="setUserRole('${u.id}', this.value)">${roleOptions(u.role)}</select>`}</td>
+          <td>${u.id===state.profile.id || u.super_admin ? `<span class="pill role">${esc(roleName(u))}</span>` : `<select style="height:36px;font-size:14px;min-width:190px;" onchange="setUserRole('${u.id}', this.value)">${roleOptions(u.role)}</select>`}</td>
           <td><span class="pill ${u.statut==='actif'?'payee':'annulee'}">${u.statut==='actif'?'Actif':'Inactif'}</span></td>
           <td><div class="actions">${userActions(u)}</div></td>
         </tr>`).join('')}
@@ -2887,11 +2895,29 @@ function pageUsers(){
         <div class="tcard">
           <div class="row"><div><div class="name">${esc(u.nom)}${u.id===state.profile.id?' <span class="sub">(vous)</span>':''}</div><div class="meta">${esc(u.email||'')}</div></div>
           <span class="pill ${u.statut==='actif'?'payee':'annulee'}">${u.statut==='actif'?'Actif':'Inactif'}</span></div>
-          ${u.id===state.profile.id ? `<div style="margin-top:8px;"><span class="pill role">${esc(ROLES[u.role])}</span></div>` : `
+          ${u.id===state.profile.id || u.super_admin ? `<div style="margin-top:8px;"><span class="pill role">${esc(roleName(u))}</span></div>` : `
           <div class="field" style="margin:10px 0 0;"><label for="ur-${u.id}">Rôle</label><select id="ur-${u.id}" onchange="setUserRole('${u.id}', this.value)">${roleOptions(u.role)}</select></div>
           <div class="actions" style="justify-content:flex-start;margin-top:10px;">${userActions(u)}</div>`}
         </div>`).join('')}</div>
       <div class="sub" style="padding:10px 16px;">Désactiver bloque l'accès sans effacer l'historique. « Mot de passe » permet de définir un nouveau mot de passe quand l'email de réinitialisation n'arrive pas.</div>`, { flush:true })}`;
+}
+function pageUsersReadOnly(){
+  const list = state.profiles.slice().sort((a,b)=>(b.super_admin?1:0)-(a.super_admin?1:0) || String(a.role).localeCompare(String(b.role)) || String(a.nom).localeCompare(String(b.nom)));
+  const statut = u => u.statut==='actif' ? ['payee','Actif'] : u.statut==='en_attente' ? ['envoye','En attente'] : ['annulee','Inactif'];
+  return `
+    <div class="pagehead"><div><h1>Utilisateurs</h1><p>Liste des comptes, en lecture seule.</p></div></div>
+    <div class="msg">${ic('lock')}<span>Seul le super administrateur peut activer un compte, changer un rôle, un mot de passe ou supprimer un accès. Pour une demande, contactez-le.</span></div>
+    ${panel("Lien d'inscription pour les nouveaux agents", 'send', `
+      <div class="linkbox"><input id="signupLink" readonly value="${esc(signupLink())}"><button class="btn" onclick="copyLink()">${ic('copy')}Copier</button></div>`)}
+    ${panel('Comptes', 'users', `
+      <div class="only-desk tblwrap"><table><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Statut</th></tr></thead><tbody>
+        ${list.map(u=>`<tr><td class="strong">${esc(u.nom)}${u.id===state.profile.id?' <span class="sub">(vous)</span>':''}</td><td>${esc(u.email||'')}</td>
+          <td><span class="pill role">${esc(roleName(u))}</span></td><td><span class="pill ${statut(u)[0]}">${statut(u)[1]}</span></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="cards">${list.map(u=>`
+        <div class="tcard"><div class="row"><div><div class="name">${esc(u.nom)}${u.id===state.profile.id?' <span class="sub">(vous)</span>':''}</div><div class="meta">${esc(u.email||'')}</div></div>
+          <span class="pill ${statut(u)[0]}">${statut(u)[1]}</span></div>
+          <div style="margin-top:8px;"><span class="pill role">${esc(roleName(u))}</span></div></div>`).join('')}</div>`, { flush:true, right:`<span class="count">${list.length}</span>` })}`;
 }
 function copyLink(){
   const i = document.getElementById('signupLink');
@@ -2907,7 +2933,7 @@ function pageAccount(){
     <div class="pagehead"><div><h1>Mon compte</h1><p>${esc(state.session.user.email)}</p></div></div>
     <div style="max-width:520px;">
       ${panel('Profil', 'user', `
-        <div class="me"><div class="avatar">${esc(initials(p.nom))}</div><div class="who"><b style="color:var(--ink)">${esc(p.nom)}</b><span class="sub">${esc(ROLES[p.role]||p.role)}</span></div></div>`)}
+        <div class="me"><div class="avatar">${esc(initials(p.nom))}</div><div class="who"><b style="color:var(--ink)">${esc(p.nom)}</b><span class="sub">${esc(roleName(p))}</span></div></div>`)}
       ${panel('Langue', 'globe', `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span>${LANG==='en'?'English':'Français'}</span>${langSwitch()}</div>`)}
       ${panel('Changer mon mot de passe', 'lock', `
         <form id="passwordForm">
@@ -2915,7 +2941,7 @@ function pageAccount(){
           <div class="field"><label for="a-p2">Confirmer le mot de passe</label><input id="a-p2" type="password" name="password2" minlength="6" required autocomplete="new-password"></div>
           <button class="btn" type="submit">Mettre à jour le mot de passe</button>
         </form>`)}
-      ${isAdmin() ? panel('Réinitialiser les opérations', 'alert', `
+      ${isSuper() ? panel('Réinitialiser les opérations', 'alert', `
         <p style="margin:0 0 12px;">Efface toutes les transactions, tous les envois à Bujumbura et tous les paiements d'agents, pour repartir de zéro. Les comptes utilisateurs sont conservés.</p>
         <p class="sub" style="margin:0 0 14px;">Une copie de sauvegarde est faite automatiquement avant l'effacement. Pour effacer une seule transaction, utilisez le bouton Supprimer dans la liste des transactions.</p>
         <button class="btn danger" onclick="resetOperations()">${ic('trash')}Réinitialiser les opérations</button>`, { cls:'flag-bad' }) : ''}
