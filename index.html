@@ -704,6 +704,10 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Calculé automatiquement : argent des clients cochés moins les frais d'envoi.":'Calculated automatically: money of the ticked clients minus the send fee.',
+  "Aucun client coché : saisissez l'argent encore chez vous que vous envoyez.":'No client ticked: enter the money still with you that you are sending.',
+});
+Object.assign(EN, {
   "Confirmer l'argent reçu":'Confirm the money received',"Modifier l'argent reçu":'Edit the money received','Équivalent reçu en francs (BIF)':'Equivalent received in francs (BIF)',
   'Ce montant sera ajouté au compte après validation par un admin.':'This amount is added to the account after an admin validates it.','Confirmer':'Confirm',
   'Réception confirmée : montant en attente de validation par un admin':'Receipt confirmed: amount awaiting validation by an admin',
@@ -3209,7 +3213,7 @@ function pageVersements(){
         <div class="grid3">
           <div class="field"><label for="v-meth">Méthode d'envoi</label><select id="v-meth" name="methode">${METHODES_ENVOI.map(m=>`<option value="${m}">${m}${FRAIS_METHODE[m]!=null ? ` (${fmt(FRAIS_METHODE[m])} AED)` : ''}</option>`).join('')}</select></div>
           <div class="field"><label for="v-fe">Frais d'envoi (AED)</label><input id="v-fe" name="frais" type="text" pattern="[0-9][0-9 .,]*" autocomplete="off" value="${FRAIS_METHODE[METHODES_ENVOI[0]]}" required inputmode="decimal" readonly><span class="hint">Fixés selon la méthode : Binance 2, BOTIM 10,5, DUPAY 15,75 AED. Retirés des frais collectés, pas de l'argent des clients.</span></div>
-          <div class="field"><label for="v-m">Montant envoyé (AED)</label><input id="v-m" name="montant_aed" type="text" pattern="[0-9][0-9 .,]*" autocomplete="off" required inputmode="decimal"><span class="hint">Ce qui part réellement vers Bujumbura. Si vous envoyez moins, le reste reste compté chez vous.</span></div>
+          <div class="field"><label for="v-m">Montant envoyé (AED)</label><input id="v-m" name="montant_aed" type="text" pattern="[0-9][0-9 .,]*" autocomplete="off" required inputmode="decimal"><span class="hint" id="v-m-hint"></span></div>
         </div>
         <div class="gainline" id="vsSummary"></div>
         <div class="field"><label for="v-n">Note</label><input id="v-n" name="note" placeholder="Facultatif"></div>
@@ -3673,10 +3677,9 @@ function attachPageHandlers(){
   if(vsForm){
     const amt = vsForm.querySelector('[name=montant_aed]');
     const fee = vsForm.querySelector('[name=frais]');
-    let amtTouched = false;
-    amt.addEventListener('input', ()=>{ amtTouched = true; });
     const meth = vsForm.querySelector('[name=methode]');
     const chez = +vsForm.dataset.chezmoi || 0;
+    const amtHint = document.getElementById('v-m-hint');
     const setFee = ()=>{
       const fixed = FRAIS_METHODE[meth.value];
       if(fixed != null){ fee.value = String(fixed).replace('.', NUMLOCALE()==='fr-FR' ? ',' : '.'); fee.readOnly = true; }
@@ -3689,7 +3692,10 @@ function attachPageHandlers(){
       const deduct = parseNum(fee.value)||0;
       const frais = checked.reduce((a,c)=>a+(+c.dataset.frais||0),0);
       const total = Math.round((gross - deduct)*100)/100;
-      if(!amtTouched) amt.value = total>0 ? total : '';
+      // the amount sent always equals the money of the selected clients (minus the send fee); free only when no client is selected
+      if(n){ amt.value = total>0 ? String(total).replace('.', NUMLOCALE()==='fr-FR' ? ',' : '.') : ''; amt.readOnly = true; }
+      else { if(amt.readOnly) amt.value = ''; amt.readOnly = false; }
+      amtHint.textContent = tr(n ? 'Calculé automatiquement : argent des clients cochés moins les frais d\'envoi.' : "Aucun client coché : saisissez l'argent encore chez vous que vous envoyez.");
       const sent = parseNum(amt.value)||0;
       // what stays with the agent after this send: money already with him + newly covered clients − fee − amount sent
       const left = Math.round((chez - deduct - sent)*100)/100;
@@ -3717,9 +3723,10 @@ function attachPageHandlers(){
       e.preventDefault();
       const fd = new FormData(vsForm);
       const btn = vsForm.querySelector('button[type=submit]'); btn.disabled = true;
-      if(!(parseNum(fd.get('montant_aed')) > 0)){ toast('Saisissez le montant envoyé', 'bad'); btn.disabled = false; return; }
+      recompute();
+      if(!(parseNum(amt.value) > 0)){ toast('Saisissez le montant envoyé', 'bad'); btn.disabled = false; return; }
       const ok = await addVersement({
-        montant_aed: parseNum(fd.get('montant_aed')),
+        montant_aed: parseNum(amt.value),
         moyen: fd.get('methode') || null,
         methode: fd.get('methode') || null,
         frais: parseNum(fd.get('frais')) || 0,
