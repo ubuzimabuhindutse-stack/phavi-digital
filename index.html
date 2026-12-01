@@ -679,6 +679,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Total, pas encore envoyé à Bujumbura':'Total, not yet sent to Bujumbura','Argent encore chez chaque agent':'Money still with each agent',
+});
+Object.assign(EN, {
   'Vers le Compte total (régulariser)':'To the Total account (reconcile)','Transfert vers le Compte total':'Transfer to the Total account',
   "Pour un bénéficiaire payé sur le Compte total avec l'argent d'un de vos comptes : retirez ce montant du compte d'où il est vraiment parti. Le total ne change pas, seuls les comptes sont remis à jour.":'For a beneficiary paid on the Total account with money from one of your accounts: take the amount off the account it really came from. The total does not change; only the accounts are brought up to date.',
   'Payé sur un autre moyen, à régulariser':'Paid on another channel, to reconcile','Régularisé':'Reconciled','Compléter depuis un compte':'Complete from an account',
@@ -2620,7 +2623,7 @@ function dashboardStaff(){
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
       ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', seesMoney() ? fmt(sum(todayTx,'montant_aed'))+' AED' : fmt(sum(todayTx,'montant_bif'),0)+' BIF')}
       ${seesMoney() ? kpi("Frais aujourd'hui", 'coins', fmt(sum(todayTx,'frais_aed')), 'AED', '', 'gold') : ''}
-      ${seesMoney() ? kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', 'Depuis le début', (T.reste||0)>0?'bad':'good') : ''}
+      ${kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', seesMoney() ? 'Depuis le début' : 'Total, pas encore envoyé à Bujumbura', (T.reste||0)>0?'bad':'good')}
     </div>
     ${payoutNeedsPanel(state.transactions)}
     ${pend.length && isSuper() ? panel(`${pend.length} demande${pend.length>1?'s':''} d'accès en attente`, 'users', null, { cls:'flag-warn calm', right:`<button class="btn sm" onclick="setPage('users')">Voir les demandes</button>` }) : ''}
@@ -2628,7 +2631,10 @@ function dashboardStaff(){
       ? `<h3 class="sectiontitle">${ic('hourglass')}Bénéficiaires à payer, agent par agent</h3>` + agentPanels(aPayer, 'tx', { cls:'flag-bad' })
       : panel('Tous les bénéficiaires sont payés', 'check', null, { cls:'calm' })}
     ${vs.length ? `<h3 class="sectiontitle">${ic('inbox')}Fonds envoyés par les agents, à confirmer</h3>` + agentPanels(vs, 'vs', { cls:'flag-warn' }) : ''}
-    ${seesMoney() ? panel('Résumé par agent', 'users', bilanList(all, true), { flush:true, right:`<span class="count">Depuis le début</span>` }) : ''}`;
+    ${seesMoney() ? panel('Résumé par agent', 'users', bilanList(all, true), { flush:true, right:`<span class="count">Depuis le début</span>` })
+      : panel('Argent encore chez chaque agent', 'users', `<ul class="ledger">${all.filter(a=>a.n || a.envoye || a.envoyeAttente).sort((a,b)=>(b.reste||0)-(a.reste||0)).map(a=>`
+          <li><div class="ledger-l"><b>${esc(a.nom)}</b></div><div class="ledger-r"><span class="strong ${(a.reste||0)>0.004?'cell-bad':'cell-good'}">${fmt(a.reste||0)} AED</span></div></li>`).join('')}
+          <li><div class="ledger-l"><b>Total</b></div><div class="ledger-r"><span class="strong">${fmt(T.reste||0)} AED</span></div></li></ul>`, { flush:true, right:`<span class="count">Depuis le début</span>` })}`;
 }
 
 /* New transaction */
