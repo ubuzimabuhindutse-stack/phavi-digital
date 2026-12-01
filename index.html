@@ -705,7 +705,8 @@ const EN_RX = [
 
 Object.assign(EN, {
   "Calculé automatiquement : argent des clients cochés moins les frais d'envoi.":'Calculated automatically: money of the ticked clients minus the send fee.',
-  "Aucun client coché : saisissez l'argent encore chez vous que vous envoyez.":'No client ticked: enter the money still with you that you are sending.',
+  "Aucun client coché : l'argent encore chez vous moins les frais d'envoi.":'No client ticked: the money still with you minus the send fee.',
+  "Rien à envoyer : cochez les clients dont vous envoyez l'argent":'Nothing to send: tick the clients whose money you are sending',
 });
 Object.assign(EN, {
   "Confirmer l'argent reçu":'Confirm the money received',"Modifier l'argent reçu":'Edit the money received','Équivalent reçu en francs (BIF)':'Equivalent received in francs (BIF)',
@@ -3694,8 +3695,8 @@ function attachPageHandlers(){
       const total = Math.round((gross - deduct)*100)/100;
       // the amount sent always equals the money of the selected clients (minus the send fee); free only when no client is selected
       if(n){ amt.value = total>0 ? String(total).replace('.', NUMLOCALE()==='fr-FR' ? ',' : '.') : ''; amt.readOnly = true; }
-      else { if(amt.readOnly) amt.value = ''; amt.readOnly = false; }
-      amtHint.textContent = tr(n ? 'Calculé automatiquement : argent des clients cochés moins les frais d\'envoi.' : "Aucun client coché : saisissez l'argent encore chez vous que vous envoyez.");
+      else { const rest = Math.round((chez - deduct)*100)/100; amt.value = rest>0 ? String(rest).replace('.', NUMLOCALE()==='fr-FR' ? ',' : '.') : ''; amt.readOnly = true; }
+      amtHint.textContent = tr(n ? 'Calculé automatiquement : argent des clients cochés moins les frais d\'envoi.' : "Aucun client coché : l'argent encore chez vous moins les frais d'envoi.");
       const sent = parseNum(amt.value)||0;
       // what stays with the agent after this send: money already with him + newly covered clients − fee − amount sent
       const left = Math.round((chez - deduct - sent)*100)/100;
@@ -3724,7 +3725,7 @@ function attachPageHandlers(){
       const fd = new FormData(vsForm);
       const btn = vsForm.querySelector('button[type=submit]'); btn.disabled = true;
       recompute();
-      if(!(parseNum(amt.value) > 0)){ toast('Saisissez le montant envoyé', 'bad'); btn.disabled = false; return; }
+      if(!(parseNum(amt.value) > 0)){ toast('Rien à envoyer : cochez les clients dont vous envoyez l\'argent', 'bad'); btn.disabled = false; return; }
       const ok = await addVersement({
         montant_aed: parseNum(amt.value),
         moyen: fd.get('methode') || null,
