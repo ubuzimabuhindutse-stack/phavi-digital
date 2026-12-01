@@ -704,6 +704,12 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Historique':'History','Paiements':'Payments','Placements':'Placements','Entrées, sorties et transferts':'Money in, out and transfers','Ventes':'Sales','Comptes ajoutés':'Accounts added','Décisions des admins':"Admins' decisions",
+  'Tout ce qui a touché les comptes de Bujumbura : paiements, placements, entrées, sorties, transferts, ventes et décisions des admins.':'Everything that touched the Bujumbura accounts: payments, placements, money in and out, transfers, sales and admin decisions.',
+  'Tous les comptes':'All accounts','Toutes les opérations':'All operations','Opérations':'Operations','Selon les filtres':'With the filters','Entrées':'In','Sorties':'Out',
+  'Comptes, entrées, ventes (validées)':'Accounts, money in, sales (validated)','Paiements et sorties':'Payments and money out','Aucune opération pour ces filtres.':'No operation for these filters.','Refusé':'Refused','Validé':'Validated',
+});
+Object.assign(EN, {
   'Frais de transaction':'Transaction fees','Retirés de nos comptes':'Taken from our accounts','Retirés aux bénéficiaires':'Taken from beneficiaries','Total des frais':'Total fees',
 });
 Object.assign(EN, {
@@ -839,6 +845,11 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Compte (.+) ajouté \((.+)\), solde de départ$/, 'Account $1 added ($2), starting balance'],
+  [/^Payé à (.+) \((.+)\), depuis (.+)$/, (m,a,b,c)=>`Paid to ${a} (${b}), from ${c.replace(', frais retirés au bénéficiaire',', fees taken from the beneficiary').replace(', frais ',', fees ')}`],
+  [/^Placement : pris sur (.+?)( pour (.+))?$/, (m,a,b,c)=>`Placement: taken from ${a}${c?` for ${c}`:''}`],
+  [/^Vente (.+) arrivée sur (.+)$/, 'Sale $1 received on $2'],
+  [/^Validé par (.+?) : (.+)$/, 'Validated by $1: $2'], [/^Refusé par (.+?) : (.+)$/, 'Refused by $1: $2'],
   [/^(\d+) paiement\(s\)$/, '$1 payment(s)'],
   [/^(.*), depuis (.+)$/, '$1, from $2'],
   [/^Le bénéficiaire recevra (.+) BIF\.$/, 'The beneficiary will receive $1 BIF.'],
@@ -1001,6 +1012,7 @@ let state = {
   recovery: /type=recovery/.test(INITIAL_HASH),
   authError:'', authInfo:'',
   txf:{ q:'', agent:'', statut:'', periode:'all' },
+  hf:{ compte:'', type:'', periode:'all' },
   vsf:{ agent:'', periode:'all' },
   st:{ preset:'today', from:'', to:'', agent:'', group:'day' },
   pf:{ preset:'month', from:'', to:'', agent:'' },
@@ -1852,6 +1864,61 @@ function fraisPanel(){
           <span class="pill ${t.frais_paiement_qui==='BENEF' ? 'payee' : 'annulee'}">${t.frais_paiement_qui==='BENEF' ? 'Retirés au bénéficiaire' : 'Frais supplémentaires'}</span></div></li>`).join('')}</ul>`,
     { flush:true, right:`<span class="count">${F.length}</span>` });
 }
+/* one chronological history of everything that touched the Bujumbura accounts */
+function historyEvents(){
+  const E = [], nm = id => { const c = id && compteById(id); return c ? c.nom : null; };
+  state.comptes.forEach(c=>E.push({ ts:c.created_at, type:'compte', comptes:[c.id], label:`Compte ${c.nom} ajouté (${c.type}), solde de départ`, amt:+c.solde_depart||0,
+    status: c.valide===false ? 'ATTENTE' : 'OK', by: c.valide_par, who: c.propose_par }));
+  state.transactions.filter(t=>t.statut==='PAYEE').forEach(t=>{
+    E.push({ ts:t.valide_le||t.created_at, type:'paiement', comptes:[t.paye_depuis||'TOTAL'], label:`Payé à ${t.beneficiaire} (${t.mode_reception||'?'}), depuis ${nm(t.paye_depuis) || tr('Compte total')}${feeText(t)}`,
+      amt:-coutPaiement(t), status:'OK', who:t.valide_par });
+  });
+  state.mouvements.forEach(m=>{
+    const de = nm(m.compte_de), vers = nm(m.compte_vers), tx = m.transaction_id && state.transactions.find(x=>x.id===m.transaction_id);
+    const label = m.type==='TRANSFERT' ? `Transfert de ${de} vers ${vers}` : m.type==='ENTREE' ? `Entrée d'argent sur ${vers}` : m.type==='SORTIE' ? `Sortie d'argent de ${de}`
+      : `Placement : pris sur ${de}${tx ? ` pour ${tx.beneficiaire}` : ''}`;
+    E.push({ ts:m.created_at, type: m.type==='VERS_TOTAL' ? 'placement' : 'mouvement', comptes:[m.compte_de, m.compte_vers].filter(Boolean),
+      label: label + (+m.frais ? `, frais ${fmt(m.frais,0)}` : '') + (m.note ? ` (${m.note})` : ''),
+      amt: m.type==='ENTREE' ? +m.montant : m.type==='TRANSFERT' ? +m.montant : -(+m.montant + (+m.frais||0)),
+      status: m.statut, by: m.statut==='OK' ? m.valide_par : '', who: m.saisi_par });
+  });
+  state.ventes.filter(x=>x.compte_id).forEach(x=>{
+    const v = vsById(x.versement_id);
+    E.push({ ts:x.created_at, type:'vente', comptes:[x.compte_id], label:`Vente ${fmt(x.quantite)} ${x.devise} arrivée sur ${nm(x.compte_id)}${v ? `, envoi de ${v.agent_nom}` : ''}`,
+      amt:+x.net_bif||0, status: x.compte_valide===false ? 'ATTENTE' : 'OK', by: x.compte_valide_par, who: x.saisi_par });
+  });
+  state.journal.forEach(j=>E.push({ ts:j.created_at, type:'decision', comptes:[], label:`${j.decision==='VALIDE' ? 'Validé' : 'Refusé'} par ${j.decide_par} : ${j.libelle}`,
+    amt:+j.montant||0, status: j.decision, who: j.saisi_par, info:true }));
+  return E.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
+}
+const HIST_TYPES = { paiement:'Paiements', placement:'Placements', mouvement:'Entrées, sorties et transferts', vente:'Ventes', compte:'Comptes ajoutés', decision:'Décisions des admins' };
+function pageHistorique(){
+  const f = state.hf, range = f.periode==='all' ? null : presetRange(f.periode);
+  const list = historyEvents().filter(e=>(!range || inRange(String(e.ts).slice(0,10), range)) && (!f.type || e.type===f.type) && (!f.compte || e.comptes.includes(f.compte)));
+  /* internal moves (transfers between accounts, placements) change no total: they are listed but not summed */
+  const counted = e => !e.info && e.status==='OK' && e.type!=='placement' && !(e.type==='mouvement' && e.label.startsWith('Transfert de'));
+  const ins = list.filter(e=>counted(e) && e.amt>0).reduce((a,e)=>a+e.amt,0);
+  const outs = list.filter(e=>counted(e) && e.amt<0).reduce((a,e)=>a-e.amt,0);
+  const icon = { paiement:'send', placement:'wallet', mouvement:'coins', vente:'chart', compte:'plus', decision:'check' };
+  const pill = e => e.status==='ATTENTE' ? `<span class="pill envoye">${ic('hourglass')}À valider</span>` : e.status==='REFUSE' ? `<span class="pill annulee">Refusé</span>` : e.status==='VALIDE' ? `<span class="pill payee">Validé</span>` : '';
+  return `
+    <div class="pagehead"><div><h1>Historique</h1><p>Tout ce qui a touché les comptes de Bujumbura : paiements, placements, entrées, sorties, transferts, ventes et décisions des admins.</p></div></div>
+    <div class="filters">
+      <select data-bind="hf.compte" aria-label="Compte"><option value="">Tous les comptes</option>${state.comptes.map(c=>`<option value="${c.id}" ${f.compte===c.id?'selected':''}>${esc(c.nom)}</option>`).join('')}<option value="TOTAL" ${f.compte==='TOTAL'?'selected':''}>Compte total</option></select>
+      <select data-bind="hf.type" aria-label="Type"><option value="">Toutes les opérations</option>${Object.entries(HIST_TYPES).map(([k,v])=>`<option value="${k}" ${f.type===k?'selected':''}>${v}</option>`).join('')}</select>
+      <select data-bind="hf.periode" aria-label="Période">${periodOptions(f.periode)}</select>
+    </div>
+    <div class="kpis">
+      ${kpi('Opérations', 'list', list.length, '', 'Selon les filtres')}
+      ${kpi('Entrées', 'plus', fmt(ins,0), 'BIF', 'Comptes, entrées, ventes (validées)', 'good')}
+      ${kpi('Sorties', 'send', fmt(outs,0), 'BIF', 'Paiements et sorties', 'bad')}
+    </div>
+    ${panel('Opérations', 'clock', list.length ? `<ul class="ledger">${list.slice(0,300).map(e=>`
+      <li class="${e.status==='ATTENTE'?'pend':''}"><div class="ledger-l"><span class="sub">${ic(icon[e.type]||'list')} ${fmtDT(e.ts)}${e.who ? `, ${esc(e.who)}` : ''} · ${esc(tr(HIST_TYPES[e.type]))}</span>
+        <b>${esc(e.label)}</b>${pill(e)}${e.by && e.type!=='decision' ? `<span class="sub">validé par ${esc(e.by)}</span>` : ''}</div>
+        <div class="ledger-r"><span class="strong ${e.info ? 'sub' : e.status==='ATTENTE' ? 'sub' : e.amt<0 ? 'cell-bad' : 'cell-good'}">${e.amt>0?'+':e.amt<0?'−':''}${fmt(Math.abs(e.amt),0)} BIF</span></div></li>`).join('')}</ul>`
+      : emptyState('clock', 'Aucune opération pour ces filtres.'), { flush:true, right:`<span class="count">${list.length}</span>` })}`;
+}
 function journalPanel(){
   const J = state.journal.slice(0, 50);
   if(!J.length) return '';
@@ -2553,6 +2620,7 @@ function navItems(){
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
   if(r!=='BUJA') items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
+  if(r==='BUJA' || r==='ADMIN') items.push({ id:'historique', label:'Historique', short:'Historique', icon:'clock' });
   if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
   if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
@@ -2735,6 +2803,7 @@ function renderPage(){
     case 'users': return isAdmin() ? pageUsers() : pageDashboard();
     case 'profits': return isBuja() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
     case 'comptes': return isAgent() ? pageDashboard() : pageComptes();
+    case 'historique': return isStaff() ? pageHistorique() : pageDashboard();
     case 'caleb': return isStaff() ? pageCaleb() : pageDashboard();
     case 'account': return pageAccount();
     default: return pageDashboard();
