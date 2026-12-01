@@ -704,6 +704,18 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Confirmer l'argent reçu":'Confirm the money received',"Modifier l'argent reçu":'Edit the money received','Équivalent reçu en francs (BIF)':'Equivalent received in francs (BIF)',
+  'Ce montant sera ajouté au compte après validation par un admin.':'This amount is added to the account after an admin validates it.','Confirmer':'Confirm',
+  'Réception confirmée : montant en attente de validation par un admin':'Receipt confirmed: amount awaiting validation by an admin',
+  'Ce montant est déjà validé : seul un admin peut annuler':'This amount is already validated: only an admin can cancel',
+  'Annuler la confirmation de réception ? Le montant sera retiré du compte.':'Cancel the receipt confirmation? The amount will be taken off the account.',
+  'Argent déjà changé en francs ?':'Money already changed into francs?',"Saisir directement l'équivalent en BIF":'Enter the BIF equivalent directly',
+  'Reçu en BIF':'Received in BIF','Sur les envois confirmés':'On confirmed transfers','reçus':'received','sur':'on',
+  'Confirmez chaque envoi reçu de Dubaï avec son équivalent en francs et le compte où il est arrivé.':'Confirm each transfer received from Dubai with its equivalent in francs and the account it arrived on.',
+  "Confirmez ce que vous avez réellement reçu, puis enregistrez chaque vente, ou saisissez directement l'équivalent en BIF.":'Confirm what you actually received, then record each sale, or enter the BIF equivalent directly.',
+  "Ajoutez d'abord vos comptes (Lumicash, BANCOBU, cash…) dans « Mes comptes » : l'argent reçu y sera rangé.":'First add your accounts (Lumicash, BANCOBU, cash…) in “My accounts”: the money received will go there.',
+});
+Object.assign(EN, {
   'Historique':'History','Paiements':'Payments','Placements':'Placements','Entrées, sorties et transferts':'Money in, out and transfers','Ventes':'Sales','Comptes ajoutés':'Accounts added','Décisions des admins':"Admins' decisions",
   'Tout ce qui a touché les comptes de Bujumbura : paiements, placements, entrées, sorties, transferts, ventes et décisions des admins.':'Everything that touched the Bujumbura accounts: payments, placements, money in and out, transfers, sales and admin decisions.',
   'Tous les comptes':'All accounts','Toutes les opérations':'All operations','Opérations':'Operations','Selon les filtres':'With the filters','Entrées':'In','Sorties':'Out',
@@ -845,6 +857,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Argent reçu de Dubaï sur (.+?)(, envoi de (.+))?$/, (m,a,b,c)=>`Money received from Dubai on ${a}${c?`, transfer from ${c}`:''}`],
+  [/^Argent reçu de Dubaï(, envoi de (.+))?$/, (m,a,b)=>`Money received from Dubai${b?`, transfer from ${b}`:''}`],
   [/^Compte (.+) ajouté \((.+)\), solde de départ$/, 'Account $1 added ($2), starting balance'],
   [/^Payé à (.+) \((.+)\), depuis (.+)$/, (m,a,b,c)=>`Paid to ${a} (${b}), from ${c.replace(', frais retirés au bénéficiaire',', fees taken from the beneficiary').replace(', frais ',', fees ')}`],
   [/^Placement : pris sur (.+?)( pour (.+))?$/, (m,a,b,c)=>`Placement: taken from ${a}${c?` for ${c}`:''}`],
@@ -1288,7 +1302,48 @@ async function addVersement(v, txIds){
 }
 function lastSellRate(){ const v = state.versements.find(x=>x.taux_vente); return v ? v.taux_vente : ''; }
 function parseRate(x){ return parseNum(x); }
-function confirmVersement(id){ openModal('recv', id); }
+function confirmVersement(id){ openModal(isBuja() ? 'recvbif' : 'recv', id); }
+function isBifRecu(v){ return v && v.recu_devise==='BIF'; }
+/* the validator may change a BIF reception only while its amount still awaits an admin's validation */
+function bifEditable(v){ return isAdmin() || vsSales(v).every(x=>x.compte_valide===false); }
+function modalRecvBif(v){
+  const cs = comptesActifs(), editing = isBifRecu(v), cur = editing ? vsSales(v)[0] : null;
+  if(!cs.length) return `<h2>Confirmer l'argent reçu</h2><p class="sub">Ajoutez d'abord vos comptes (Lumicash, BANCOBU, cash…) dans « Mes comptes » : l'argent reçu y sera rangé.</p>
+    <div class="actions" style="justify-content:flex-start;"><button class="btn gold" onclick="state.modal=null; setPage('comptes')">${ic('wallet')}Mes comptes</button><button class="btn ghost" onclick="closeModal()">Annuler</button></div>`;
+  return `
+    <h2>${editing ? "Modifier l'argent reçu" : "Confirmer l'argent reçu"}</h2>
+    <p class="sub" style="margin:0 0 16px;">Envoi de ${esc(v.agent_nom)} du ${fmtDate(v.date)}${v.methode_envoi||v.moyen ? `, par ${esc(v.methode_envoi||v.moyen)}` : ''}.</p>
+    <form id="recvBifForm" autocomplete="off" data-id="${v.id}">
+      <div class="grid2">
+        <div class="field"><label for="rb-m">Équivalent reçu en francs (BIF)</label><input id="rb-m" name="bif" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" required value="${editing ? esc(v.recu_montant) : ''}" placeholder="Ex. 2500000"></div>
+        <div class="field"><label for="rb-c">Reçu sur le compte</label><select id="rb-c" name="compte" required>${compteOptions(cur ? cur.compte_id : lastSaleCompte(), false)}</select></div>
+      </div>
+      <div class="field"><label for="rb-n">Note</label><input id="rb-n" name="note" placeholder="Facultatif"></div>
+      <p class="sub" style="margin:0 0 14px;">${isAdmin() ? '' : "Ce montant sera ajouté au compte après validation par un admin."}</p>
+      <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}${editing ? 'Enregistrer la correction' : 'Confirmer'}</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
+    </form>`;
+}
+async function saveRecvBif(id, bif, compte, note){
+  const v = vsById(id); if(!v) return false;
+  if(!(bif > 0)){ toast('Saisissez un montant valide', 'bad'); return false; }
+  const c = compteById(compte);
+  // replace any earlier BIF entry of this transfer, then record the reception and its amount on the account
+  if(vsSales(v).length){ const { error } = await sb.from('ventes').delete().eq('versement_id', id); if(error){ toast(error.message, 'bad'); return false; } }
+  const { error: e1 } = await sb.from('versements').update({ statut:'RECU', recu_montant: bif, recu_devise:'BIF', confirme_par: state.profile.nom, confirme_le: new Date().toISOString() }).eq('id', id);
+  if(e1){ toast(e1.message, 'bad'); return false; }
+  const ok = await run(sb.from('ventes').insert({ versement_id:id, devise:'BIF', quantite:bif, taux:1, mode_reception: c ? c.nom : null, compte_id: compte || null, frais_bif:0, note, saisi_par: state.profile.nom, date: today() }),
+    isAdmin() ? 'Réception confirmée' : 'Réception confirmée : montant en attente de validation par un admin');
+  if(ok){ state.modal = null; render(); }
+  return ok;
+}
+async function unconfirmBif(id){
+  const v = vsById(id); if(!v) return;
+  if(!bifEditable(v)){ toast('Ce montant est déjà validé : seul un admin peut annuler', 'bad'); return; }
+  if(!ask('Annuler la confirmation de réception ? Le montant sera retiré du compte.')) return;
+  const { error } = await sb.from('ventes').delete().eq('versement_id', id);
+  if(error){ toast(error.message, 'bad'); return; }
+  run(sb.from('versements').update({ statut:'ENVOYE', recu_montant:null, recu_devise:null, confirme_par:null, confirme_le:null }).eq('id', id), 'Confirmation annulée');
+}
 function unconfirmVersement(id){
   if(!ask('Annuler la confirmation de réception ?')) return;
   run(sb.from('versements').update({ statut:'ENVOYE', recu_montant:null, recu_devise:null, confirme_par:null, confirme_le:null }).eq('id', id), 'Confirmation annulée');
@@ -1425,6 +1480,7 @@ function modalHtml(){
     return `<div class="modal-bg" onclick="closeModal(event)"><div class="modal" role="dialog" aria-modal="true">${b}</div></div>`;
   }
   const v = vsById(m.id); if(!v) return '';
+  if(m.type==='recvbif') return `<div class="modal-bg" onclick="closeModal(event)"><div class="modal" role="dialog" aria-modal="true">${modalRecvBif(v)}</div></div>`;
   let body = '';
   if(m.type==='recv'){
     const editing = !!v.recu_montant, sold = vsSoldQty(v);
@@ -1441,6 +1497,7 @@ ${seesMoney() ? `        <div class="note" style="margin-bottom:14px;">L'agent a
           ? (sold ? `Déjà vendu sur cet envoi : ${fmt(sold)} ${esc(v.recu_devise||'')}. Le nouveau montant ne peut pas être plus petit.` : 'Corrigez le montant ou la devise en cas d\'erreur.')
           : 'Indiquez ce qui est réellement arrivé (USDT, shillings kényans…). Vous enregistrerez ensuite chaque vente séparément.'}</p>
         <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}${editing ? 'Enregistrer la correction' : 'Confirmer la réception'}</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
+        ${editing ? '' : `<p class="sub" style="margin:12px 0 0;">Argent déjà changé en francs ? <button class="linkbtn" type="button" onclick="openModal('recvbif','${v.id}')">Saisir directement l'équivalent en BIF</button></p>`}
       </form>`;
   } else {
     const left = vsLeft(v), dev = v.recu_devise || '';
@@ -1493,6 +1550,11 @@ function salesBlock(v){
   if(isAgent()) return v.recu_montant ? `<div class="sub">Reçu par Bujumbura : ${fmt(v.recu_montant)} ${esc(v.recu_devise||'')}</div>` : '';
   if(v.statut!=='RECU') return '';
   if(!v.recu_montant) return v.taux_vente ? `<div class="sub">Ancien taux de vente : ${fmt(v.taux_vente)}</div>` : '';
+  if(isBifRecu(v)){
+    const x = vsSales(v)[0], c = x && x.compte_id && compteById(x.compte_id);
+    return `<div class="salebox">${gapNote(v)}<div><b>${fmt(v.recu_montant,0)} BIF</b> ${esc(tr('reçus'))}${c ? ` ${esc(tr('sur'))} ${esc(c.nom)}` : ''}</div>
+      ${x && x.compte_valide===false ? `<span class="pill envoye">${ic('hourglass')}À valider</span>` : x && x.compte_valide_par ? `<span class="sub">validé par ${esc(x.compte_valide_par)}</span>` : ''}</div>`;
+  }
   const sales = vsSales(v), sold = vsSoldQty(v), pct = Math.round(sold / (+v.recu_montant) * 100);
   return `<div class="salebox">${gapNote(v)}
     <div class="salebar"><span style="width:${Math.min(100,pct)}%"></span></div>
@@ -1759,8 +1821,7 @@ function vsGroupStats(items){
   return miniStats([
     ['Reçu, confirmé', seesMoney() ? `${fmt(sum(recu,'montant_aed'))} AED` : `${recu.length} envoi(s)`, 'cell-good'],
     ['À confirmer', seesMoney() ? `${fmt(sum(att,'montant_aed'))} AED` : `${att.length} envoi(s)`, att.length?'cell-bad':''],
-    ['Reste à vendre', leftTxt],
-    ['Ventes nettes', `${fmt(net,0)} BIF`, 'cell-gold'],
+    ...(seesMoney() ? [['Reste à vendre', leftTxt], ['Ventes nettes', `${fmt(net,0)} BIF`, 'cell-gold']] : [['Reçu en BIF', `${fmt(net,0)} BIF`, 'cell-gold']]),
   ]);
 }
 function agentPanels(list, kind, opts={}){
@@ -1783,7 +1844,7 @@ function compteLines(c){
   const L = [];
   state.ventes.filter(s=>s.compte_id===c.id).forEach(s=>{
     const v = vsById(s.versement_id);
-    L.push({ ts:s.created_at, d:s.date, pend: s.compte_valide===false, by: s.compte_valide_par || '', label:`Vente ${fmt(s.quantite)} ${s.devise} × ${fmt(s.taux)}${v ? `, envoi de ${v.agent_nom}` : ''}`, amt:+s.net_bif||0 });
+    L.push({ ts:s.created_at, d:s.date, pend: s.compte_valide===false, by: s.compte_valide_par || '', label: s.devise==='BIF' ? `Argent reçu de Dubaï${v ? `, envoi de ${v.agent_nom}` : ''}` : `Vente ${fmt(s.quantite)} ${s.devise} × ${fmt(s.taux)}${v ? `, envoi de ${v.agent_nom}` : ''}`, amt:+s.net_bif||0 });
   });
   state.transactions.filter(t=>t.paye_depuis===c.id && t.statut==='PAYEE').forEach(t=>{
     L.push({ ts:t.valide_le||t.created_at, d:t.date, label:`Payé à ${t.beneficiaire}${feeText(t)}`, amt:-(coutPaiement(t)) });
@@ -1816,7 +1877,7 @@ function pendingValidations(){
   });
   state.ventes.filter(x=>x.compte_id && x.compte_valide===false).forEach(x=>{
     const c = compteById(x.compte_id), v = vsById(x.versement_id);
-    out.push({ kind:'vente', id:x.id, ts:x.created_at, by:x.saisi_par, label:`Vente ${fmt(x.quantite)} ${x.devise} × ${fmt(x.taux)} arrivée sur ${c?c.nom:'?'}${v?`, envoi de ${v.agent_nom}`:''}`, amt:+x.net_bif||0 });
+    out.push({ kind:'vente', id:x.id, ts:x.created_at, by:x.saisi_par, label: x.devise==='BIF' ? `Argent reçu de Dubaï sur ${c?c.nom:'?'}${v?`, envoi de ${v.agent_nom}`:''}` : `Vente ${fmt(x.quantite)} ${x.devise} × ${fmt(x.taux)} arrivée sur ${c?c.nom:'?'}${v?`, envoi de ${v.agent_nom}`:''}`, amt:+x.net_bif||0 });
   });
   return out.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
 }
@@ -1884,14 +1945,14 @@ function historyEvents(){
   });
   state.ventes.filter(x=>x.compte_id).forEach(x=>{
     const v = vsById(x.versement_id);
-    E.push({ ts:x.created_at, type:'vente', comptes:[x.compte_id], label:`Vente ${fmt(x.quantite)} ${x.devise} arrivée sur ${nm(x.compte_id)}${v ? `, envoi de ${v.agent_nom}` : ''}`,
+    E.push({ ts:x.created_at, type:'vente', comptes:[x.compte_id], label: x.devise==='BIF' ? `Argent reçu de Dubaï sur ${nm(x.compte_id)}${v ? `, envoi de ${v.agent_nom}` : ''}` : `Vente ${fmt(x.quantite)} ${x.devise} arrivée sur ${nm(x.compte_id)}${v ? `, envoi de ${v.agent_nom}` : ''}`,
       amt:+x.net_bif||0, status: x.compte_valide===false ? 'ATTENTE' : 'OK', by: x.compte_valide_par, who: x.saisi_par });
   });
   state.journal.forEach(j=>E.push({ ts:j.created_at, type:'decision', comptes:[], label:`${j.decision==='VALIDE' ? 'Validé' : 'Refusé'} par ${j.decide_par} : ${j.libelle}`,
     amt:+j.montant||0, status: j.decision, who: j.saisi_par, info:true }));
   return E.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
 }
-const HIST_TYPES = { paiement:'Paiements', placement:'Placements', mouvement:'Entrées, sorties et transferts', vente:'Ventes', compte:'Comptes ajoutés', decision:'Décisions des admins' };
+const HIST_TYPES = { paiement:'Paiements', placement:'Placements', mouvement:'Entrées, sorties et transferts', vente:'Argent reçu de Dubaï', compte:'Comptes ajoutés', decision:'Décisions des admins' };
 function pageHistorique(){
   const f = state.hf, range = f.periode==='all' ? null : presetRange(f.periode);
   const list = historyEvents().filter(e=>(!range || inRange(String(e.ts).slice(0,10), range)) && (!f.type || e.type===f.type) && (!f.compte || e.comptes.includes(f.compte)));
@@ -3131,7 +3192,7 @@ function pageVersements(){
   return `
     <div class="pagehead"><div>
       <h1>${isAgent() ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï'}</h1>
-      <p>${isAgent() ? "Déclarez chaque somme envoyée à Bujumbura. Bujumbura confirme à la réception." : "Confirmez ce que vous avez réellement reçu, puis enregistrez chaque vente."}</p>
+      <p>${isAgent() ? "Déclarez chaque somme envoyée à Bujumbura. Bujumbura confirme à la réception." : isBuja() ? "Confirmez chaque envoi reçu de Dubaï avec son équivalent en francs et le compte où il est arrivé." : "Confirmez ce que vous avez réellement reçu, puis enregistrez chaque vente, ou saisissez directement l'équivalent en BIF."}</p>
     </div></div>
     ${tooMuchBanner()}
     ${isAgent() ? panel('Déclarer un envoi', 'send', `
@@ -3161,9 +3222,9 @@ function pageVersements(){
       ${seesMoney() ? kpi('Reçu, confirmé', 'check', fmt(recu), 'AED', '', 'good') : kpi('Reçu, confirmé', 'check', list.filter(v=>v.statut==='RECU').length, '', 'envoi(s)', 'good')}
       ${seesMoney() ? kpi('Envoyé, à confirmer', 'hourglass', fmt(att), 'AED', '') : kpi('Envoyé, à confirmer', 'hourglass', list.filter(v=>v.statut==='ENVOYE').length, '', 'envoi(s)')}
       ${isStaff()
-        ? kpi('Reste à vendre', 'wallet', stockText(), '', 'Argent reçu pas encore vendu')
+        ? (seesMoney() ? kpi('Reste à vendre', 'wallet', stockText(), '', 'Argent reçu pas encore vendu') : kpi('Reçu en BIF', 'wallet', fmt(state.ventes.filter(x=>list.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.net_bif),0),0), 'BIF', 'Sur les envois confirmés', 'good'))
         : kpi('Encore chez moi', 'wallet', fmt(chezMoi()), 'AED', 'Encaissé moins frais et envois', chezMoi()>0.004?'bad':'good')}
-      ${isStaff() ? kpi('Ventes nettes', 'coins', fmt(state.ventes.filter(x=>list.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.net_bif),0),0), 'BIF', `Frais de vente : ${fmt(state.ventes.filter(x=>list.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.frais_bif),0),0)} BIF`, 'gold') : ''}
+      ${isStaff() && seesMoney() ? kpi('Ventes nettes', 'coins', fmt(state.ventes.filter(x=>list.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.net_bif),0),0), 'BIF', `Frais de vente : ${fmt(state.ventes.filter(x=>list.some(v=>v.id===x.versement_id)).reduce((a,x)=>a+(+x.frais_bif),0),0)} BIF`, 'gold') : ''}
     </div>
     ${isStaff() && !state.vsf.agent ? agentPanels(list, 'vs', { emptyTitle:'Historique des envois' }) : panel('Historique des envois', 'inbox', (isStaff() && list.length ? vsGroupStats(list) : '') + vsList(list), { flush:true })}`;
 }
@@ -3199,9 +3260,14 @@ function vsActions(v){
     a.push(`<button class="btn ghost sm" onclick="openModal('kenya','${v.id}')">${ic('edit')}Modifier</button>`);
     a.push(`<button class="btn ghost sm sq" onclick="unconfirmKenya('${v.id}')" title="Annuler la validation" aria-label="Annuler la validation">${ic('undo')}</button>`);
   }
-  if(isStaff() && v.statut==='RECU' && !k && !v.recu_montant) a.push(`<button class="btn ghost sm" onclick="openModal('recv','${v.id}')">${ic('edit')}Saisir le montant reçu</button>`);
-  if(isStaff() && v.statut==='RECU' && !k && v.recu_montant) a.push(`<button class="btn ghost sm" onclick="openModal('recv','${v.id}')">${ic('edit')}Modifier le reçu</button>`);
-  if(isStaff() && v.statut==='RECU' && !k && v.recu_montant && vsLeft(v) > 0) a.push(`<button class="btn gold sm" onclick="openModal('sale','${v.id}')">${ic('coins')}Vendre</button>`);
+  const bif = isBifRecu(v);
+  if(isStaff() && v.statut==='RECU' && bif && bifEditable(v)){
+    a.push(`<button class="btn ghost sm" onclick="openModal('recvbif','${v.id}')">${ic('edit')}Modifier le reçu</button>`);
+    a.push(`<button class="btn ghost sm sq" onclick="unconfirmBif('${v.id}')" title="Annuler la confirmation" aria-label="Annuler la confirmation">${ic('undo')}</button>`);
+  }
+  if(isStaff() && v.statut==='RECU' && !k && !bif && !v.recu_montant) a.push(`<button class="btn ghost sm" onclick="openModal('recv','${v.id}')">${ic('edit')}Saisir le montant reçu</button>`);
+  if(isStaff() && v.statut==='RECU' && !k && !bif && v.recu_montant) a.push(`<button class="btn ghost sm" onclick="openModal('recv','${v.id}')">${ic('edit')}Modifier le reçu</button>`);
+  if(isAdmin() && v.statut==='RECU' && !k && !bif && v.recu_montant && vsLeft(v) > 0) a.push(`<button class="btn gold sm" onclick="openModal('sale','${v.id}')">${ic('coins')}Vendre</button>`);
   if(isStaff() && v.statut==='RECU' && !k && !vsSales(v).length) a.push(`<button class="btn ghost sm sq" onclick="unconfirmVersement('${v.id}')" title="Annuler la confirmation" aria-label="Annuler la confirmation">${ic('undo')}</button>`);
   if(isAdmin() || (isAgent() && v.statut==='ENVOYE')) a.push(`<button class="btn ghost sm sq" onclick="deleteVersement('${v.id}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>`);
   return a.join('');
@@ -3664,6 +3730,16 @@ function attachPageHandlers(){
 
   attachComptesHandlers();
   attachKenyaHandlers();
+  const rbf = document.getElementById('recvBifForm');
+  if(rbf){
+    rbf.querySelector('[name=bif]').focus();
+    rbf.onsubmit = async (e)=>{
+      e.preventDefault();
+      const fd = new FormData(rbf), btn = rbf.querySelector('button[type=submit]'); btn.disabled = true;
+      const ok = await saveRecvBif(rbf.dataset.id, Math.round(parseNum(fd.get('bif'))||0), fd.get('compte'), String(fd.get('note')||'').trim() || null);
+      if(!ok) btn.disabled = false;
+    };
+  }
   const recvForm = document.getElementById('recvForm');
   if(recvForm){
     recvForm.querySelector('[name=montant]').focus();
