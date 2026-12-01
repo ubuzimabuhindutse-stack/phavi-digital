@@ -679,6 +679,11 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Vers le Compte total (régulariser)':'To the Total account (reconcile)','Transfert vers le Compte total':'Transfer to the Total account',
+  "Pour un bénéficiaire payé sur le Compte total avec l'argent d'un de vos comptes : retirez ce montant du compte d'où il est vraiment parti. Le total ne change pas, seuls les comptes sont remis à jour.":'For a beneficiary paid on the Total account with money from one of your accounts: take the amount off the account it really came from. The total does not change; only the accounts are brought up to date.',
+  'Payé sur un autre moyen, à régulariser':'Paid on another channel, to reconcile','Régularisé':'Reconciled','Compléter depuis un compte':'Complete from an account',
+});
+Object.assign(EN, {
   'Compte total':'Total account','Compte total (moyen différent de mes comptes)':'Total account (channel is none of my accounts)',
   "Paiements sur un moyen qui n'est pas un des comptes":'Payments on a channel that is none of the accounts',
   "Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.":'The amount and fees are taken from this account. If the beneficiary receives on a channel that is none of your accounts (e.g. COOPEC), choose “Total account”: the total still goes down.',
@@ -775,6 +780,7 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Transfert de (.+) vers le Compte total(.*)$/, (m,a,b)=>`Transfer from ${a} to the Total account${b.replace(', frais ',', fees ')}`],
   [/^(\d+) nouvelle\(s\) décision\(s\) sur vos montants$/, '$1 new decision(s) on your amounts'],
   [/^: (\d+) validé\(s\), (\d+) refusé\(s\)\.$/, ': $1 validated, $2 refused.'],
   [/^✓ Validé par$/, '✓ Validated by'], [/^✗ Refusé par$/, '✗ Refused by'], [/^validé par (.+)$/, 'validated by $1'],
@@ -1693,7 +1699,7 @@ function compteLines(c){
     const pend = m.statut==='ATTENTE';
     const by = m.statut==='OK' && m.valide_par ? m.valide_par : '';
     if(m.compte_vers===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, pend, by, label: m.type==='TRANSFERT' ? `Transfert depuis ${de ? de.nom : '?'}${note}` : `Entrée d'argent${note}`, amt:+m.montant });
-    if(m.compte_de===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, pend, by, label: (m.type==='TRANSFERT' ? `Transfert vers ${vers ? vers.nom : '?'}` : `Sortie d'argent`) + (+m.frais ? `, frais ${fmt(m.frais,0)}` : '') + note, amt:-((+m.montant)+(+m.frais||0)) });
+    if(m.compte_de===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, pend, by, label: (m.type==='TRANSFERT' ? `Transfert vers ${vers ? vers.nom : '?'}` : m.type==='VERS_TOTAL' ? 'Transfert vers le Compte total' : `Sortie d'argent`) + (+m.frais ? `, frais ${fmt(m.frais,0)}` : '') + note, amt:-((+m.montant)+(+m.frais||0)) });
   });
   return L.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
 }
@@ -1709,7 +1715,9 @@ function pendingValidations(){
   state.mouvements.filter(m=>m.statut==='ATTENTE').forEach(m=>{
     const de = compteById(m.compte_de), vers = compteById(m.compte_vers);
     const label = m.type==='TRANSFERT' ? `Transfert de ${de?de.nom:'?'} vers ${vers?vers.nom:'?'}${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`
-      : m.type==='ENTREE' ? `Entrée d'argent sur ${vers?vers.nom:'?'}` : `Sortie d'argent de ${de?de.nom:'?'}${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`;
+      : m.type==='ENTREE' ? `Entrée d'argent sur ${vers?vers.nom:'?'}`
+      : m.type==='VERS_TOTAL' ? `Transfert de ${de?de.nom:'?'} vers le Compte total${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`
+      : `Sortie d'argent de ${de?de.nom:'?'}${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`;
     out.push({ kind:'mv', id:m.id, ts:m.created_at, by:m.saisi_par, label: label + (m.note ? ` (${m.note})` : ''), amt: m.type==='SORTIE' ? -(+m.montant) : +m.montant });
   });
   state.ventes.filter(x=>x.compte_id && x.compte_valide===false).forEach(x=>{
@@ -1793,7 +1801,12 @@ function paiementsTotal(){
   return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
 }
 function montantPaiementsTotal(){ return paiementsTotal().reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0); }
-function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0) - montantPaiementsTotal(); }
+function versTotal(){ return state.mouvements.filter(m=>m.type==='VERS_TOTAL'); }
+function montantVersTotal(){ return versTotal().filter(m=>m.statut!=='ATTENTE').reduce((a,m)=>a+(+m.montant||0),0); }
+/* what is still missing on the Compte total (payments not yet matched by a transfer from a real account) */
+function soldeCompteTotal(){ return montantVersTotal() - montantPaiementsTotal(); }
+function ecartTotal(){ return Math.max(0, -soldeCompteTotal()); }
+function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0) + soldeCompteTotal(); }
 /* best guess of the account used to pay a beneficiary: same name as the payout channel, else the last one used */
 function guessCompte(t){
   const cs = comptesActifs(); if(!cs.length) return '';
@@ -1837,10 +1850,15 @@ function pageComptes(){
       <div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>
     </details>`;
   }).join('');
-  const PT = paiementsTotal(), mPT = montantPaiementsTotal();
-  const totalLine = PT.length ? `<details class="need acct">
-      <summary><span class="need-k">${ic('coins')}<b>Compte total</b><span class="sub">Paiements sur un moyen qui n'est pas un des comptes</span></span><span class="need-v cell-bad">−${fmt(mPT,0)} BIF</span></summary>
-      <ul>${PT.sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le))).slice(0,60).map(t=>`<li><span><span class="sub">${fmtLocalDate(t.valide_le, t.date)}</span> Payé à ${esc(t.beneficiaire)}${t.mode_reception?`, ${esc(t.mode_reception)}`:''}${+t.frais_paiement_bif?`, frais ${fmt(t.frais_paiement_bif,0)}`:''}</span><span class="strong cell-bad">−${fmt((+t.montant_bif||0)+(+t.frais_paiement_bif||0),0)}</span></li>`).join('')}</ul>
+  const PT = paiementsTotal(), VT = versTotal(), sCT = soldeCompteTotal();
+  const ctLines = [
+    ...PT.map(t=>({ ts:t.valide_le, d:t.date, label:`Payé à ${t.beneficiaire}${t.mode_reception?`, ${t.mode_reception}`:''}${+t.frais_paiement_bif?`, frais ${fmt(t.frais_paiement_bif,0)}`:''}`, amt:-((+t.montant_bif||0)+(+t.frais_paiement_bif||0)) })),
+    ...VT.map(m=>{ const de = compteById(m.compte_de); return { ts:m.created_at, d:m.date, pend:m.statut==='ATTENTE', by:m.statut==='OK'?m.valide_par:'', label:`Transfert depuis ${de?de.nom:'?'}${m.note?` (${m.note})`:''}`, amt:+m.montant }; }),
+  ].sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
+  const totalLine = ctLines.length ? `<details class="need acct">
+      <summary><span class="need-k">${ic('coins')}<b>Compte total</b><span class="sub">${sCT < 0 ? 'Payé sur un autre moyen, à régulariser' : 'Régularisé'}</span></span><span class="need-v ${sCT<0?'cell-bad':''}">${fmt(sCT,0)} BIF</span></summary>
+      <ul>${ctLines.slice(0,60).map(l=>`<li class="${l.pend?'pendline':''}"><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.pend ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${l.by ? ` <span class="sub">validé par ${esc(l.by)}</span>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}</ul>
+      ${sCT < 0 ? `<div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('mv','VERS_TOTAL')">${ic('send')}Compléter depuis un compte</button></div>` : ''}
     </details>` : '';
   const body = actifs.length ? `<div class="needs">${list}${totalLine}
       <div class="need total"><span><b>Total disponible</b> <span class="sub">${actifs.length} compte${actifs.length>1?'s':''}</span></span><span class="need-v ${total<0?'cell-bad':''}">${fmt(total,0)} BIF</span></div></div>`
@@ -1882,16 +1900,18 @@ function modalComptes(m){
   if(m.type==='mv'){
     const t = m.id || 'TRANSFERT';
     return `
-      <h2>${t==='TRANSFERT' ? 'Transfert entre comptes' : 'Entrée ou sortie d\'argent'}</h2>
+      <h2>${t==='TRANSFERT' ? 'Transfert entre comptes' : t==='VERS_TOTAL' ? 'Transfert vers le Compte total' : 'Entrée ou sortie d\'argent'}</h2>
       <form id="mvForm" autocomplete="off">
+        <p class="sub vt-hint" style="margin:0 0 14px;">Pour un bénéficiaire payé sur le Compte total avec l'argent d'un de vos comptes : retirez ce montant du compte d'où il est vraiment parti. Le total ne change pas, seuls les comptes sont remis à jour.</p>
         <div class="grid2">
           <div class="field"><label for="m-t">Opération</label><select id="m-t" name="type">
             <option value="TRANSFERT" ${t==='TRANSFERT'?'selected':''}>Transfert entre comptes</option>
             <option value="ENTREE" ${t==='ENTREE'?'selected':''}>Entrée d'argent</option>
-            <option value="SORTIE" ${t==='SORTIE'?'selected':''}>Sortie d'argent</option></select></div>
+            <option value="SORTIE" ${t==='SORTIE'?'selected':''}>Sortie d'argent</option>
+            <option value="VERS_TOTAL" ${t==='VERS_TOTAL'?'selected':''}>Vers le Compte total (régulariser)</option></select></div>
           <div class="field" data-for="de"><label for="m-de">Depuis le compte</label><select id="m-de" name="de">${compteOptions('', false)}</select></div>
           <div class="field" data-for="vers"><label for="m-vers">Vers le compte</label><select id="m-vers" name="vers">${compteOptions(comptesActifs()[1] ? comptesActifs()[1].id : '', false)}</select></div>
-          <div class="field"><label for="m-m">Montant (BIF)</label><input id="m-m" name="montant" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" required placeholder="Ex. 1000000"></div>
+          <div class="field"><label for="m-m">Montant (BIF)</label><input id="m-m" name="montant" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" required placeholder="Ex. 1000000" value="${t==='VERS_TOTAL' && ecartTotal() > 0 ? ecartTotal() : ''}"></div>
           <div class="field" data-for="de"><label for="m-f">Frais (BIF)</label><input id="m-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Retirés du compte de départ en plus du montant.</span></div>
         </div>
         <div class="field"><label for="m-n">Note</label><input id="m-n" name="note" placeholder="Ex. retrait pour payer COOPEC, dépôt cash…"></div>
@@ -1961,15 +1981,16 @@ function attachComptesHandlers(){
     const sync = ()=>{
       const t = mf.querySelector('[name=type]').value;
       mf.querySelectorAll('[data-for=de]').forEach(el=>el.hidden = t==='ENTREE');
-      mf.querySelectorAll('[data-for=vers]').forEach(el=>el.hidden = t==='SORTIE');
+      mf.querySelectorAll('[data-for=vers]').forEach(el=>el.hidden = t==='SORTIE' || t==='VERS_TOTAL');
+      mf.querySelectorAll('.vt-hint').forEach(el=>el.hidden = t!=='VERS_TOTAL');
       const h = mf.closest('.modal').querySelector('h2');
-      h.textContent = tr(t==='TRANSFERT' ? 'Transfert entre comptes' : 'Entrée ou sortie d\'argent');
+      h.textContent = tr(t==='TRANSFERT' ? 'Transfert entre comptes' : t==='VERS_TOTAL' ? 'Transfert vers le Compte total' : 'Entrée ou sortie d\'argent');
     };
     mf.querySelector('[name=type]').onchange = sync; sync();
     mf.onsubmit = async (e)=>{
       e.preventDefault();
       const fd = new FormData(mf), t = fd.get('type'), btn = mf.querySelector('button[type=submit]'); btn.disabled = true;
-      const ok = await saveMouvement({ type:t, compte_de: t==='ENTREE' ? null : fd.get('de'), compte_vers: t==='SORTIE' ? null : fd.get('vers'),
+      const ok = await saveMouvement({ type:t, compte_de: t==='ENTREE' ? null : fd.get('de'), compte_vers: (t==='SORTIE' || t==='VERS_TOTAL') ? null : fd.get('vers'),
         montant: Math.round(parseNum(fd.get('montant'))), frais: t==='ENTREE' ? 0 : Math.round(parseNum(fd.get('frais'))||0), note:String(fd.get('note')||'').trim()||null });
       if(!ok) btn.disabled = false;
     };
