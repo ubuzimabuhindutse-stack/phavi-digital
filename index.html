@@ -272,6 +272,9 @@
   .needs li.pendline, .needs li.pendline .strong{color:var(--muted);}
   .needs li .pill{vertical-align:middle;margin-left:4px;}
   .ledger .cell-good b, .ledger .cell-bad b{color:inherit;}
+  .need.check-ok, .need.check-bad{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 18px;font-size:13px;}
+  .need.check-ok{color:var(--good);} .need.check-bad{color:var(--bad);background:var(--bad-soft);}
+  .need.check-ok svg.i, .need.check-bad svg.i{width:15px;height:15px;vertical-align:-2px;}
   .valby{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--muted);}
   .valby svg.i{width:14px;height:14px;color:var(--gold);flex:none;}
   .valby b{color:var(--ink);}
@@ -679,6 +682,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Le total est égal à la somme des comptes':'The total equals the sum of the accounts','Placer':'Place',
+});
+Object.assign(EN, {
   "Indiquez maintenant de quel compte l'argent est parti":'Now say which account the money came from',"Compte d'où l'argent est parti":'Account the money came from','Placer maintenant':'Place now',
 });
 Object.assign(EN, {
@@ -789,6 +795,7 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Somme des comptes : (.+) BIF, écart de (.+) BIF \((.*)\)$/, (m,a,b,c)=>`Sum of the accounts: ${a} BIF, gap of ${b} BIF (${c.replace(' à placer',' to place').replace(' en attente de validation',' awaiting validation')})`],
   [/^Paiement à placer :$/, 'Payment to place:'],
   [/^Transfert depuis (.+) pour (.+)$/, 'Transfer from $1 for $2'],
   [/^(.+) BIF payés sur le Compte total sont à placer sur un de vos comptes\.$/, '$1 BIF paid on the Total account must be placed on one of your accounts.'],
@@ -1894,7 +1901,12 @@ function pageComptes(){
       ${sCT < 0 ? `<div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('mv','VERS_TOTAL')">${ic('send')}Compléter depuis un compte</button></div>` : ''}
     </details>` : '';
   const body = actifs.length ? `<div class="needs">${list}${totalLine}
-      <div class="need total"><span><b>Total disponible</b> <span class="sub">${actifs.length} compte${actifs.length>1?'s':''}</span></span><span class="need-v ${total<0?'cell-bad':''}">${fmt(total,0)} BIF</span></div></div>`
+      <div class="need total"><span><b>Total disponible</b> <span class="sub">${actifs.length} compte${actifs.length>1?'s':''}</span></span><span class="need-v ${total<0?'cell-bad':''}">${fmt(total,0)} BIF</span></div>
+      ${(()=>{ const sc = actifs.reduce((x,c)=>x+compteSolde(c),0), gap = Math.round(sc - total), wait = Math.max(0, gap - aPlacer());
+        return gap === 0
+          ? `<div class="need check-ok"><span>${ic('check')} Le total est égal à la somme des comptes</span><span class="need-v">${fmt(sc,0)} BIF</span></div>`
+          : `<div class="need check-bad"><span>${ic('alert')} Somme des comptes : ${fmt(sc,0)} BIF, écart de ${fmt(gap,0)} BIF${aPlacer() ? ` (${fmt(aPlacer(),0)} à placer` : ' ('}${wait ? `${aPlacer()?', ':''}${fmt(wait,0)} en attente de validation` : ''})</span>${aPlacer() && isBuja() ? `<button class="btn sm" onclick="openPlacement()">Placer</button>` : ''}</div>`; })()}
+    </div>`
     : emptyState('wallet', 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec la somme qu\'il contient aujourd\'hui.');
   return `
     <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants saisis à Bujumbura comptent après votre validation.' : 'Chaque montant que vous saisissez compte après validation par un admin.'}</p></div>${acts}</div>
