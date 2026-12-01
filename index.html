@@ -767,7 +767,7 @@ Object.assign(EN, {
   'Retirer ce compte':'Remove this account','Opération':'Operation',"Entrée d'argent":'Money in',"Sortie d'argent":'Money out',"Entrée ou sortie d'argent":'Money in or out',
   'Depuis le compte':'From account','Vers le compte':'To account','Montant (BIF)':'Amount (BIF)','Frais (BIF)':'Fees (BIF)',
   'Retirés du compte de départ en plus du montant.':'Taken from the source account on top of the amount.',
-  'Marquer comme payée':'Mark as paid','Payé depuis le compte':'Paid from account','Frais du paiement (BIF)':'Payout fees (BIF)',
+  'Marquer comme payée':'Mark as paid','Payé depuis le compte':'Paid from account','Frais de transaction (BIF)':'Transaction fees (BIF)',
   "Frais de transfert payés par vous, s'il y en a.":'Transfer fees you paid, if any.','Confirmer le paiement':'Confirm payment',
   "— Ne pas déduire d'un compte —":'— Do not deduct from an account —','Reçu sur le compte':'Received on account',
   'Compte ajouté':'Account added','Compte modifié':'Account edited','Compte retiré':'Account removed','Opération enregistrée':'Operation saved',
@@ -1929,7 +1929,7 @@ function modalComptes(m){
       <form id="payForm" autocomplete="off" data-id="${t.id}">
         <div class="grid2">
           <div class="field"><label for="p-c">Payé depuis le compte</label><select id="p-c" name="compte">${compteOptions(guessCompte(t), false, true)}</select><span class="hint">Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.</span></div>
-          <div class="field"><label for="p-f">Frais du paiement (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de transfert payés par vous, s'il y en a.</span></div>
+          <div class="field"><label for="p-f">Frais de transaction (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de transfert payés par vous, s'il y en a.</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}Confirmer le paiement</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
       </form>`;
