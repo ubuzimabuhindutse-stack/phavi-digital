@@ -450,7 +450,7 @@ const EN = {
   'Le mot de passe doit contenir au moins 6 caractères.':'Password must be at least 6 characters.',
   'Le mot de passe doit contenir au moins 6 caractères':'Password must be at least 6 characters',
   'Une erreur est survenue. Réessayez.':'Something went wrong. Please try again.',
-  "Compte créé. Confirmez votre adresse avec le lien reçu par email, puis connectez-vous. L'administrateur activera ensuite votre accès.":'Account created. Confirm your address with the link we emailed you, then sign in. The administrator will then activate your access.',
+  "Compte créé. Vous pouvez vous connecter : un administrateur activera votre accès.":'Account created. You can sign in: an administrator will activate your access.',
   "Si un compte existe avec cet email, un lien pour choisir un nouveau mot de passe vient d'être envoyé. Pensez à regarder dans les spams.":'If an account exists for this email, a link to choose a new password has just been sent. Check your spam folder too.',
   'Les deux mots de passe ne correspondent pas.':'The two passwords do not match.',
   'Les deux mots de passe ne correspondent pas':'The two passwords do not match',
@@ -1004,7 +1004,7 @@ async function signUp(nom, email, password){
   history.replaceState(null,'',location.pathname);
   if(data.session){ await afterLogin(data.session); return; }
   state.authView = 'login';
-  state.authInfo = "Compte créé. Confirmez votre adresse avec le lien reçu par email, puis connectez-vous. L'administrateur activera ensuite votre accès.";
+  state.authInfo = "Compte créé. Vous pouvez vous connecter : un administrateur activera votre accès.";
   render();
 }
 async function sendReset(email){
