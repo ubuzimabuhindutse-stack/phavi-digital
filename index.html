@@ -279,6 +279,12 @@
   .paidbox > div{display:grid;gap:1px;flex:1;min-width:0;}
   .paidbox svg.i{color:var(--gold);flex:none;}
   .paidbox .big{font-size:18px;white-space:nowrap;}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  @media (max-width:520px){ .seg{grid-template-columns:1fr;} }
+  .seg-opt{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;margin:0;}
+  .seg-opt:has(input:checked){border-color:var(--gold);background:var(--gold-soft);}
+  .seg-opt input{margin-top:3px;accent-color:var(--gold);width:18px;height:18px;min-height:0;padding:0;flex:none;box-shadow:none;}
+  .seg-opt > span{display:grid;gap:2px;font-size:13.5px;}
   .splitlist{display:grid;gap:8px;margin:0 0 10px;}
   .split-row{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;}
   .split-row label{display:grid;gap:1px;margin:0;}
@@ -698,6 +704,13 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Frais de la transaction, s'il y en a. Vous choisirez ensuite qui les paie.":'Transaction fees, if any. You then choose who pays them.',
+});
+Object.assign(EN, {
+  'Qui paie ces frais ?':'Who pays these fees?','Frais supplémentaires':'Extra fees','Retirés de nos comptes, en plus du montant':'Taken from our accounts, on top of the amount',
+  'Retirés au bénéficiaire':'Taken from the beneficiary','Il reçoit le montant moins les frais':'They receive the amount minus the fees',
+});
+Object.assign(EN, {
   'Explication des frais':'Explanation of the fees','Expliquez les frais de transaction':'Explain the transaction fees',
   "Obligatoire dès qu'il y a des frais : dites pourquoi vous les avez payés.":'Required as soon as there are fees: say why you paid them.',
   'Ex. frais Lumicash pour envoyer à un autre réseau, frais de retrait…':'E.g. Lumicash fee to send to another network, withdrawal fee…',
@@ -823,6 +836,9 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Le bénéficiaire recevra (.+) BIF\.$/, 'The beneficiary will receive $1 BIF.'],
+  [/^(.*), frais retirés au bénéficiaire (.+)$/, '$1, fees taken from the beneficiary $2'],
+  [/^(.*), le bénéficiaire a reçu (.+) BIF$/, '$1, the beneficiary received $2 BIF'],
   [/^Réparti : (.+) BIF sur (.+) BIF\.$/, 'Split: $1 BIF of $2 BIF.'],
   [/^Reste à répartir : (.+) BIF \(réparti (.+) sur (.+)\)\.$/, 'Left to split: $1 BIF (split $2 of $3).'],
   [/^Trop réparti : (.+) BIF de plus que le paiement\.$/, 'Over-split: $1 BIF more than the payment.'],
@@ -1231,7 +1247,7 @@ function markPayee(id){
 function markAttente(id){
   if(!ask('Remettre cette transaction « à payer » ?')) return;
   const patch = { statut:'EN_ATTENTE', valide_par:null, valide_le:null };
-  if(!state.comptesErr){ patch.paye_depuis = null; patch.frais_paiement_bif = 0; patch.frais_paiement_note = null; }
+  if(!state.comptesErr){ patch.paye_depuis = null; patch.frais_paiement_bif = 0; patch.frais_paiement_note = null; patch.frais_paiement_qui = 'NOUS'; }
   (async ()=>{
     if(state.calebMv.some(m=>m.transaction_id===id)){
       const { error } = await sb.from('caleb_mouvements').delete().eq('transaction_id', id);
@@ -1753,7 +1769,7 @@ function compteLines(c){
     L.push({ ts:s.created_at, d:s.date, pend: s.compte_valide===false, by: s.compte_valide_par || '', label:`Vente ${fmt(s.quantite)} ${s.devise} × ${fmt(s.taux)}${v ? `, envoi de ${v.agent_nom}` : ''}`, amt:+s.net_bif||0 });
   });
   state.transactions.filter(t=>t.paye_depuis===c.id && t.statut==='PAYEE').forEach(t=>{
-    L.push({ ts:t.valide_le||t.created_at, d:t.date, label:`Payé à ${t.beneficiaire}${+t.frais_paiement_bif ? `, frais ${fmt(t.frais_paiement_bif,0)}${t.frais_paiement_note ? ` (${t.frais_paiement_note})` : ''}` : ''}`, amt:-((+t.montant_bif||0)+(+t.frais_paiement_bif||0)) });
+    L.push({ ts:t.valide_le||t.created_at, d:t.date, label:`Payé à ${t.beneficiaire}${feeText(t)}`, amt:-(coutPaiement(t)) });
   });
   state.mouvements.forEach(m=>{
     const de = compteById(m.compte_de), vers = compteById(m.compte_vers), note = m.note ? ` (${m.note})` : '';
@@ -1861,13 +1877,19 @@ function paiementsTotal(){
   const since = comptesDepuis(); if(!since) return [];
   return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
 }
-function montantPaiementsTotal(){ return paiementsTotal().reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0); }
+function feesOnUs(t){ return t.frais_paiement_qui==='BENEF' ? 0 : (+t.frais_paiement_bif||0); }
+function coutPaiement(t){ return (+t.montant_bif||0) + feesOnUs(t); }
+function feeText(t){
+  if(!(+t.frais_paiement_bif)) return '';
+  return `, ${t.frais_paiement_qui==='BENEF' ? 'frais retirés au bénéficiaire' : 'frais'} ${fmt(t.frais_paiement_bif,0)}${t.frais_paiement_note ? ` (${t.frais_paiement_note})` : ''}`;
+}
+function montantPaiementsTotal(){ return paiementsTotal().reduce((a,t)=>a+coutPaiement(t),0); }
 function versTotal(){ return state.mouvements.filter(m=>m.type==='VERS_TOTAL'); }
 function montantVersTotal(){ return versTotal().filter(m=>m.statut!=='ATTENTE').reduce((a,m)=>a+(+m.montant||0),0); }
 /* what is still missing on the Compte total (payments not yet matched by a transfer from a real account) */
 function soldeCompteTotal(){ return montantVersTotal() - montantPaiementsTotal(); }
 function ecartTotal(){ return Math.max(0, -soldeCompteTotal()); }
-function txAPlacer(t){ return Math.max(0, (+t.montant_bif||0) + (+t.frais_paiement_bif||0) - versTotal().filter(m=>m.transaction_id===t.id).reduce((a,m)=>a+(+m.montant||0),0)); }
+function txAPlacer(t){ return Math.max(0, coutPaiement(t) - versTotal().filter(m=>m.transaction_id===t.id).reduce((a,m)=>a+(+m.montant||0),0)); }
 function paiementsAPlacer(){ return paiementsTotal().filter(t=>txAPlacer(t) > 0); }
 function aPlacer(){
   const due = paiementsAPlacer().reduce((a,t)=>a+txAPlacer(t),0);
@@ -1960,7 +1982,7 @@ function pageComptes(){
   }).join('');
   const PT = paiementsTotal(), VT = versTotal(), sCT = soldeCompteTotal();
   const ctLines = [
-    ...PT.map(t=>({ ts:t.valide_le, d:t.date, label:`Payé à ${t.beneficiaire}${t.mode_reception?`, ${t.mode_reception}`:''}${+t.frais_paiement_bif?`, frais ${fmt(t.frais_paiement_bif,0)}${t.frais_paiement_note ? ` (${t.frais_paiement_note})` : ''}`:''}`, amt:-((+t.montant_bif||0)+(+t.frais_paiement_bif||0)) })),
+    ...PT.map(t=>({ ts:t.valide_le, d:t.date, label:`Payé à ${t.beneficiaire}${t.mode_reception?`, ${t.mode_reception}`:''}${feeText(t)}`, amt:-(coutPaiement(t)) })),
     ...VT.map(m=>{ const de = compteById(m.compte_de), tx = m.transaction_id && state.transactions.find(x=>x.id===m.transaction_id); return { ts:m.created_at, d:m.date, pend:m.statut==='ATTENTE', by:m.statut==='OK'?m.valide_par:'', label:`Transfert depuis ${de?de.nom:'?'}${tx?` pour ${tx.beneficiaire}`:''}${m.note?` (${m.note})`:''}`, amt:+m.montant }; }),
   ].sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
   const totalLine = ctLines.length ? `<details class="need acct">
@@ -1980,7 +2002,7 @@ function pageComptes(){
     <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants que Bujumbura ajoute comptent après votre validation ; les paiements des bénéficiaires et leurs placements sont automatiques.' : 'Chaque montant que vous ajoutez compte après validation par un admin. Vos paiements de bénéficiaires comptent tout de suite.'}</p></div>${acts}</div>
     <div class="kpis">
       ${kpi('Disponible', 'wallet', fmt(total,0), 'BIF', 'Total de tous les comptes', '', true)}
-      ${kpi('Payé aux bénéficiaires', 'send', fmt(state.transactions.filter(t=>t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis)).reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0) + montantPaiementsTotal(),0), 'BIF', 'Retiré des comptes, frais compris')}
+      ${kpi('Payé aux bénéficiaires', 'send', fmt(state.transactions.filter(t=>t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis)).reduce((a,t)=>a+coutPaiement(t),0) + montantPaiementsTotal(),0), 'BIF', 'Retiré des comptes, frais compris')}
       ${kpi('À payer', 'hourglass', fmt(aPayer,0), 'BIF', 'Bénéficiaires en attente')}
       ${kpi(apres >= 0 ? 'Reste après paiement' : 'Il manque', 'coins', fmt(Math.abs(apres),0), 'BIF', apres >= 0 ? 'Si tout est payé' : 'Vendre plus avant de tout payer', apres >= 0 ? 'cell-good' : 'cell-bad')}
     </div>
@@ -2014,7 +2036,7 @@ function modalComptes(m){
   if(m.type==='mv'){
     const [t, txid] = String(m.id || 'TRANSFERT').split('|');
     const ptx = txid && state.transactions.find(x=>x.id===txid);
-    const pAmt = ptx ? (+ptx.montant_bif||0) + (+ptx.frais_paiement_bif||0) : 0;
+    const pAmt = ptx ? coutPaiement(ptx) : 0;
     if(ptx){
       const due = txAPlacer(ptx);
       return `
@@ -2060,8 +2082,13 @@ function modalComptes(m){
       <form id="payForm" autocomplete="off" data-id="${t.id}" data-bif="${+t.montant_bif||0}">
         <div class="grid2">
           <div class="field"><label for="p-c">Payé depuis le compte</label><select id="p-c" name="compte">${compteOptions(guessCompte(t), false, true)}</select><span class="hint">Le montant et les frais sont retirés de ce compte. Si le bénéficiaire reçoit sur un moyen qui n'est pas un de vos comptes (par exemple COOPEC), choisissez « Compte total » : le total baisse quand même.</span></div>
-          <div class="field"><label for="p-f">Frais de transaction (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de transfert payés par vous, s'il y en a.</span></div>
+          <div class="field"><label for="p-f">Frais de transaction (BIF)</label><input id="p-f" name="frais" type="text" pattern="[0-9][0-9 .,]*" inputmode="decimal" value="0"><span class="hint">Frais de la transaction, s'il y en a. Vous choisirez ensuite qui les paie.</span></div>
         </div>
+        <div class="field" id="p-qui-f" hidden><label>Qui paie ces frais ?</label>
+          <div class="seg">
+            <label class="seg-opt"><input type="radio" name="frais_qui" value="NOUS" checked><span><b>Frais supplémentaires</b><span class="sub">Retirés de nos comptes, en plus du montant</span></span></label>
+            <label class="seg-opt"><input type="radio" name="frais_qui" value="BENEF"><span><b>Retirés au bénéficiaire</b><span class="sub">Il reçoit le montant moins les frais</span></span></label>
+          </div></div>
         <div class="field" id="p-note-f" hidden><label for="p-n">Explication des frais</label><input id="p-n" name="note_frais" placeholder="Ex. frais Lumicash pour envoyer à un autre réseau, frais de retrait…"><span class="hint">Obligatoire dès qu'il y a des frais : dites pourquoi vous les avez payés.</span></div>
         <div class="convert-mini" id="paySummary"></div>
         <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}Confirmer le paiement</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
@@ -2096,9 +2123,9 @@ function deleteMouvement(id){
   if(!ask('Supprimer cette opération ?')) return;
   run(sb.from('mouvements').delete().eq('id', id), 'Opération supprimée');
 }
-async function savePayment(id, compte, frais, noteFrais){
+async function savePayment(id, compte, frais, noteFrais, qui){
   const patch = { statut:'PAYEE', valide_par: state.profile.nom, valide_le: new Date().toISOString() };
-  if(!state.comptesErr){ patch.paye_depuis = compte || null; patch.frais_paiement_bif = Math.round(frais||0); patch.frais_paiement_note = (frais > 0 && noteFrais) ? noteFrais : null; }
+  if(!state.comptesErr){ patch.paye_depuis = compte || null; patch.frais_paiement_bif = Math.round(frais||0); patch.frais_paiement_note = (frais > 0 && noteFrais) ? noteFrais : null; patch.frais_paiement_qui = (frais > 0 && qui==='BENEF') ? 'BENEF' : 'NOUS'; }
   const ok = await run(sb.from('transactions').update(patch).eq('id', id), 'Transaction marquée payée');
   if(ok){
     state.modal = (isBuja() && !compte && aPlacer() > 0) ? { type:'mv', id:'VERS_TOTAL|' + id } : null;
@@ -2160,17 +2187,18 @@ function attachComptesHandlers(){
     /* money available where the payment is taken from: the chosen account, or the whole total for the Compte total */
     const check = ()=>{
       const fd = new FormData(pf), cid = fd.get('compte'), c = cid && compteById(cid);
-      const need = (+pf.dataset.bif||0) + Math.round(parseNum(fd.get('frais'))||0);
+      const fr0 = Math.round(parseNum(fd.get('frais'))||0), onUs = fd.get('frais_qui') !== 'BENEF';
+      const need = (+pf.dataset.bif||0) + (onUs ? fr0 : 0);
       const avail = Math.round(c ? compteSolde(c) : soldeTotal());
       const where = c ? c.nom : tr('Compte total');
       const box = document.getElementById('paySummary');
       box.innerHTML = need > avail
         ? `<div class="cell-bad"><b>${esc(tr(`Solde insuffisant : ${where} a ${fmt(avail,0)} BIF, il faut ${fmt(need,0)} BIF.`))}</b></div>${isBuja() ? `<div class="sub">${esc(tr('Choisissez un autre compte ou demandez à un admin de valider vos entrées d\'argent.'))}</div>` : ''}`
-        : `<div>${esc(tr(`${where} : ${fmt(avail,0)} BIF disponibles, il restera ${fmt(avail-need,0)} BIF.`))}</div>`;
+        : `<div>${esc(tr(`${where} : ${fmt(avail,0)} BIF disponibles, il restera ${fmt(avail-need,0)} BIF.`))}</div>${fr0 && !onUs ? `<div class="sub">${esc(tr(`Le bénéficiaire recevra ${fmt((+pf.dataset.bif||0)-fr0,0)} BIF.`))}</div>` : ''}`;
       return { need, avail, where };
     };
     const noteF = document.getElementById('p-note-f');
-    const toggleNote = ()=>{ const has = Math.round(parseNum(pf.querySelector('[name=frais]').value)||0) > 0; noteF.hidden = !has; pf.querySelector('[name=note_frais]').required = has; };
+    const toggleNote = ()=>{ const has = Math.round(parseNum(pf.querySelector('[name=frais]').value)||0) > 0; noteF.hidden = !has; document.getElementById('p-qui-f').hidden = !has; pf.querySelector('[name=note_frais]').required = has; };
     pf.addEventListener('input', ()=>{ check(); toggleNote(); }); pf.addEventListener('change', check); check(); toggleNote();
     pf.onsubmit = async (e)=>{
       e.preventDefault();
@@ -2182,7 +2210,7 @@ function attachComptesHandlers(){
       const fd = new FormData(pf), btn = pf.querySelector('button[type=submit]'); btn.disabled = true;
       const fr = Math.round(parseNum(fd.get('frais'))||0), nf = String(fd.get('note_frais')||'').trim();
       if(fr > 0 && !nf){ toast('Expliquez les frais de transaction', 'bad'); btn.disabled = false; pf.querySelector('[name=note_frais]').focus(); return; }
-      const ok = await savePayment(pf.dataset.id, fd.get('compte'), fr, nf);
+      const ok = await savePayment(pf.dataset.id, fd.get('compte'), fr, nf, fd.get('frais_qui') || 'NOUS');
       if(!ok) btn.disabled = false;
     };
   }
@@ -2951,7 +2979,7 @@ function validatedBy(t){
   const verb = t.statut==='ANNULEE' ? 'Annulée par' : 'Payée par';
   return `<div class="valby">${ic('user')}<span>${verb} <b>${esc(t.valide_par)}</b>${t.valide_le ? ` le ${fmtDT(t.valide_le)}` : ''}</span></div>`;
 }
-function paidFrom(t){ const c = isStaff() && t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis); return c ? `<div class="sub">Depuis ${esc(c.nom)}${+t.frais_paiement_bif ? `, frais ${fmt(t.frais_paiement_bif,0)} BIF${t.frais_paiement_note ? ` (${esc(t.frais_paiement_note)})` : ''}` : ''}</div>` : ''; }
+function paidFrom(t){ const c = isStaff() && t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis); return c ? `<div class="sub">Depuis ${esc(c.nom)}${esc(feeText(t))}${t.frais_paiement_qui==='BENEF' && +t.frais_paiement_bif ? `, le bénéficiaire a reçu ${fmt((+t.montant_bif||0)-(+t.frais_paiement_bif||0),0)} BIF` : ''}</div>` : ''; }
 function statusPill(map, s){ const st = map[s] || { label:s, cls:'', icon:'clock' }; return `<span class="pill ${st.cls}">${ic(st.icon)}${st.label}</span>`; }
 /* Profit of one transaction as shown in lists (staff only) */
 function profitCell(t){
