@@ -1424,7 +1424,8 @@ function bilan(range, agentId){
     const a = ensure(v.agent_id, v.agent_nom);
     if(v.statut==='RECU') a.envoye += +v.montant_aed; else a.envoyeAttente += +v.montant_aed;
     // a send that covers no transaction (rest of earlier money): its fee is not spread on any transaction
-    if(+v.frais_envoi_aed > 0 && !state.transactions.some(t=>t.versement_id===v.id)) a.fraisEnvoi += +v.frais_envoi_aed;
+    // a send whose transactions are all cancelled (or that covers none): its fee was still paid, count it on the send
+    if(+v.frais_envoi_aed > 0 && !state.transactions.some(t=>t.versement_id===v.id && t.statut!=='ANNULEE')) a.fraisEnvoi += +v.frais_envoi_aed;
   });
   return Object.values(map)
     .map(a=>({ ...a, encaisse: a.aed + a.frais, reste: a.aed + a.frais - a.fraisEnvoi - a.envoye }))
