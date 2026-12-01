@@ -704,6 +704,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Frais de transaction':'Transaction fees','Retirés de nos comptes':'Taken from our accounts','Retirés aux bénéficiaires':'Taken from beneficiaries','Total des frais':'Total fees',
+});
+Object.assign(EN, {
   "Frais de la transaction, s'il y en a. Vous choisirez ensuite qui les paie.":'Transaction fees, if any. You then choose who pays them.',
 });
 Object.assign(EN, {
@@ -836,6 +839,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(\d+) paiement\(s\)$/, '$1 payment(s)'],
+  [/^(.*), depuis (.+)$/, '$1, from $2'],
   [/^Le bénéficiaire recevra (.+) BIF\.$/, 'The beneficiary will receive $1 BIF.'],
   [/^(.*), frais retirés au bénéficiaire (.+)$/, '$1, fees taken from the beneficiary $2'],
   [/^(.*), le bénéficiaire a reçu (.+) BIF$/, '$1, the beneficiary received $2 BIF'],
@@ -1826,6 +1831,27 @@ async function markDecisionsSeen(){
   state.profile.journal_vu_le = new Date().toISOString();
   render();
 }
+/* every transaction fee recorded on a payment: who paid it, why, from which account */
+function fraisTx(){ return state.transactions.filter(t=>t.statut==='PAYEE' && +t.frais_paiement_bif > 0).sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le))); }
+function fraisPanel(){
+  const F = fraisTx(); if(!F.length) return '';
+  const nous = F.filter(t=>t.frais_paiement_qui!=='BENEF'), benef = F.filter(t=>t.frais_paiement_qui==='BENEF');
+  const tot = arr => arr.reduce((a,t)=>a+(+t.frais_paiement_bif||0),0);
+  const where = t => { const c = t.paye_depuis && compteById(t.paye_depuis); return c ? c.nom : tr('Compte total'); };
+  return panel('Frais de transaction', 'coins', `
+    <div class="agstats">
+      <div><span>Retirés de nos comptes</span><b class="cell-bad">${fmt(tot(nous),0)} BIF</b><span class="sub">${nous.length} paiement(s)</span></div>
+      <div><span>Retirés aux bénéficiaires</span><b>${fmt(tot(benef),0)} BIF</b><span class="sub">${benef.length} paiement(s)</span></div>
+      <div><span>Total des frais</span><b>${fmt(tot(F),0)} BIF</b><span class="sub">${F.length} paiement(s)</span></div>
+    </div>
+    <ul class="ledger">${F.slice(0,60).map(t=>`
+      <li><div class="ledger-l"><span class="sub">${fmtDT(t.valide_le)}${t.valide_par ? `, ${esc(t.valide_par)}` : ''}</span>
+        <b>${esc(t.beneficiaire)}</b><span class="sub">${esc(t.mode_reception||'')}, depuis ${esc(where(t))}</span>
+        ${t.frais_paiement_note ? `<span>« ${esc(t.frais_paiement_note)} »</span>` : ''}</div>
+        <div class="ledger-r"><span class="strong ${t.frais_paiement_qui==='BENEF' ? '' : 'cell-bad'}">${fmt(t.frais_paiement_bif,0)} BIF</span>
+          <span class="pill ${t.frais_paiement_qui==='BENEF' ? 'payee' : 'annulee'}">${t.frais_paiement_qui==='BENEF' ? 'Retirés au bénéficiaire' : 'Frais supplémentaires'}</span></div></li>`).join('')}</ul>`,
+    { flush:true, right:`<span class="count">${F.length}</span>` });
+}
 function journalPanel(){
   const J = state.journal.slice(0, 50);
   if(!J.length) return '';
@@ -2011,6 +2037,7 @@ function pageComptes(){
     ${decisionsBanner(true)}
     ${pendingValidationsPanel()}
     ${panel('Soldes par compte', 'wallet', body, { flush:true })}
+    ${fraisPanel()}
     ${journalPanel()}
     <div class="note" style="margin-top:14px;">Chaque vente ajoute l'argent au compte où il est arrivé. Chaque bénéficiaire payé retire l'argent du compte utilisé, avec les frais. Pour déplacer de l'argent (par exemple de BANCOBU vers Lumicash), utilisez « Transfert entre comptes ».</div>`;
 }
