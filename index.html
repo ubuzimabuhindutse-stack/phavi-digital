@@ -717,8 +717,8 @@ Object.assign(EN, {
 Object.assign(EN, {
   'Montants à valider':'Amounts to validate','En attente de validation par un admin':'Awaiting validation by an admin','Valider':'Validate','Refuser':'Refuse',
   'Montant validé':'Amount validated','Refusé':'Refused','Enregistré : en attente de validation par un admin':'Saved: awaiting validation by an admin',
-  'Les montants saisis à Bujumbura comptent après votre validation.':'Amounts entered in Bujumbura count after your validation.',
-  'Chaque montant que vous saisissez compte après validation par un admin.':'Every amount you enter counts after an admin validates it.',
+  'Les montants que Bujumbura ajoute comptent après votre validation ; les paiements des bénéficiaires et leurs placements sont automatiques.':'Amounts entered in Bujumbura count after your validation.',
+  'Chaque montant que vous ajoutez compte après validation par un admin. Vos paiements de bénéficiaires comptent tout de suite.':'Every amount you enter counts after an admin validates it.',
   'Refuser ce nouveau compte ? Il sera supprimé.':'Refuse this new account? It will be deleted.',"Refuser ce nouveau solde de départ ? L'ancien est conservé.":'Refuse this new starting balance? The old one is kept.',
   'Refuser cette opération ? Elle sera supprimée.':'Refuse this operation? It will be deleted.','Refuser ce montant ? La vente reste enregistrée mais ne sera plus rattachée à ce compte.':'Refuse this amount? The sale stays recorded but is no longer linked to this account.',
   'Voir et valider':'See and validate',
@@ -1909,7 +1909,7 @@ function pageComptes(){
     </div>`
     : emptyState('wallet', 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec la somme qu\'il contient aujourd\'hui.');
   return `
-    <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants saisis à Bujumbura comptent après votre validation.' : 'Chaque montant que vous saisissez compte après validation par un admin.'}</p></div>${acts}</div>
+    <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants que Bujumbura ajoute comptent après votre validation ; les paiements des bénéficiaires et leurs placements sont automatiques.' : 'Chaque montant que vous ajoutez compte après validation par un admin. Vos paiements de bénéficiaires comptent tout de suite.'}</p></div>${acts}</div>
     <div class="kpis">
       ${kpi('Disponible', 'wallet', fmt(total,0), 'BIF', 'Total de tous les comptes', '', true)}
       ${kpi('Payé aux bénéficiaires', 'send', fmt(state.transactions.filter(t=>t.statut==='PAYEE' && t.paye_depuis && compteById(t.paye_depuis)).reduce((a,t)=>a+(+t.montant_bif||0)+(+t.frais_paiement_bif||0),0) + montantPaiementsTotal(),0), 'BIF', 'Retiré des comptes, frais compris')}
@@ -2001,7 +2001,8 @@ async function saveMouvement(f){
   if(!f.transaction_id) delete f.transaction_id;
   if(!(f.montant > 0)){ toast('Saisissez un montant valide', 'bad'); return false; }
   if(f.type==='TRANSFERT' && f.compte_de===f.compte_vers){ toast('Choisissez deux comptes différents', 'bad'); return false; }
-  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
+  const auto = f.type==='VERS_TOTAL' && f.transaction_id;
+  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() || auto ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
