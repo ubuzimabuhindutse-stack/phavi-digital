@@ -679,6 +679,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Nouvelles décisions des admins':"Admins' new decisions","J'ai vu":'Seen','Voir':'See','✓ Validé par':'✓ Validated by','✗ Refusé par':'✗ Refused by',
+});
+Object.assign(EN, {
   'Historique des validations':'Validation history','Payé aux bénéficiaires':'Paid to beneficiaries','Retiré des comptes, frais compris':'Taken from the accounts, fees included',
   'Le montant et les frais sont retirés de ce compte.':'The amount and fees are taken from this account.',
   "Ajoutez d'abord vos comptes dans « Mes comptes » : chaque paiement est retiré du compte utilisé.":'First add your accounts in “My accounts”: each payment is taken from the account used.',
@@ -767,6 +770,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(\d+) nouvelle\(s\) décision\(s\) sur vos montants$/, '$1 new decision(s) on your amounts'],
+  [/^: (\d+) validé\(s\), (\d+) refusé\(s\)\.$/, ': $1 validated, $2 refused.'],
   [/^✓ Validé par$/, '✓ Validated by'], [/^✗ Refusé par$/, '✗ Refused by'], [/^validé par (.+)$/, 'validated by $1'],
   [/^(\d+) envoi\(s\)$/, '$1 transfer(s)'],
   [/^(\d+) montant\(s\) saisi\(s\) à Bujumbura à valider$/, '$1 amount(s) entered in Bujumbura to validate'],
@@ -1090,6 +1095,8 @@ async function loadAll(){
   ]);
   if(e1 || e2) toast('Chargement incomplet : ' + ((e1||e2).message), 'bad');
   state.profiles = profiles || [];
+  const meRow = state.profile && state.profiles.find(x=>x.id===state.profile.id);
+  if(meRow) state.profile = { ...state.profile, ...meRow };
   state.transactions = txs || [];
   state.versements = vs || [];
   state.paiements = pays || [];
@@ -1102,6 +1109,18 @@ async function loadAll(){
   render();
 }
 async function refresh(){ await loadAll(); toast('Données à jour'); }
+/* keep notifications fresh: reload quietly every 2 minutes and when the page comes back to the foreground */
+let lastAutoLoad = Date.now();
+async function autoReload(){
+  if(!state.session || !state.profile || state.modal || document.hidden) return;
+  if(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  // never reload over a form being filled in (new transaction, edit, send declaration, password)
+  if(state.page==='new' || state.editId || state.page==='account' || (isAgent() && state.page==='versements')) return;
+  lastAutoLoad = Date.now();
+  try{ await loadAll(); }catch(e){}
+}
+setInterval(autoReload, 120000);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && Date.now() - lastAutoLoad > 30000) autoReload(); });
 
 async function run(promise, okMsg){
   const { error } = await promise;
@@ -1694,6 +1713,29 @@ function pendingValidations(){
   });
   return out.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
 }
+/* admins' decisions on the validator's amounts that he has not seen yet */
+function newDecisions(){
+  if(!isBuja()) return [];
+  const seen = state.profile.journal_vu_le || '';
+  return state.journal.filter(j=>String(j.created_at) > seen && (!j.saisi_par || j.saisi_par===state.profile.nom));
+}
+function decisionsBanner(full){
+  const N = newDecisions(); if(!N.length) return '';
+  const ok = N.filter(j=>j.decision==='VALIDE').length, ko = N.length - ok;
+  const head = `${ic('alert')}<span><b>${N.length} nouvelle(s) décision(s) sur vos montants</b> : ${ok} validé(s), ${ko} refusé(s).`;
+  if(!full) return `<div class="msg ${ko?'bad':''} toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${head} <button class="linkbtn">Voir</button></span></div>`;
+  return panel('Nouvelles décisions des admins', 'alert', `<ul class="ledger">${N.map(j=>`
+    <li><div class="ledger-l"><span class="sub">${fmtDT(j.created_at)}</span><b>${esc(j.libelle)}</b>
+      <span class="${j.decision==='VALIDE'?'cell-good':'cell-bad'}">${j.decision==='VALIDE' ? '✓ Validé par' : '✗ Refusé par'} <b>${esc(j.decide_par)}</b></span></div>
+      <div class="ledger-r"><span class="strong ${j.decision==='REFUSE'?'cell-bad':'cell-good'}">${+j.montant>0?'+':''}${fmt(j.montant,0)} BIF</span></div></li>`).join('')}</ul>
+    <div style="padding:12px 18px;"><button class="btn good" onclick="markDecisionsSeen()">${ic('check')}J'ai vu</button></div>`, { flush:true, cls: ko ? 'flag-bad' : 'flag-warn', right:`<span class="count">${N.length}</span>` });
+}
+async function markDecisionsSeen(){
+  const { error } = await sb.rpc('mark_journal_seen');
+  if(error){ toast(error.message, 'bad'); return; }
+  state.profile.journal_vu_le = new Date().toISOString();
+  render();
+}
 function journalPanel(){
   const J = state.journal.slice(0, 50);
   if(!J.length) return '';
@@ -1794,6 +1836,7 @@ function pageComptes(){
       ${kpi(apres >= 0 ? 'Reste après paiement' : 'Il manque', 'coins', fmt(Math.abs(apres),0), 'BIF', apres >= 0 ? 'Si tout est payé' : 'Vendre plus avant de tout payer', apres >= 0 ? 'cell-good' : 'cell-bad')}
     </div>
     ${sansCompteV || sansCompteP ? `<div class="msg bad">${ic('alert')}<span>${sansCompteV} vente(s) et ${sansCompteP} paiement(s) enregistrés sans compte : ils ne comptent pas dans les soldes.</span></div>` : ''}
+    ${decisionsBanner(true)}
     ${pendingValidationsPanel()}
     ${panel('Soldes par compte', 'wallet', body, { flush:true })}
     ${journalPanel()}
@@ -2234,7 +2277,7 @@ function navItems(){
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
   if(r!=='BUJA') items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
-  if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : 0 });
+  if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
   if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
@@ -2532,6 +2575,7 @@ function dashboardStaff(){
       ${isAdmin() ? `<div class="actions desk-only"><button class="btn gold" onclick="setPage('new')">${ic('plus')}Nouvelle transaction</button></div>` : ''}
     </div>
     ${calebDashLine()}
+    ${decisionsBanner(false)}
     ${isAdmin() && pendingValidations().length ? `<div class="msg bad toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${ic('alert')}<span><b>${pendingValidations().length} montant(s) saisi(s) à Bujumbura à valider</b> dans les comptes. <button class="linkbtn">Voir et valider</button></span></div>` : ''}
     <div class="kpis">
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
