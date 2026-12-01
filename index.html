@@ -269,6 +269,8 @@
   .ledger-l .pill{justify-self:start;margin-top:4px;}
   .ledger-r{display:grid;gap:6px;justify-items:end;align-content:start;text-align:right;white-space:nowrap;}
   .ledger-r .strong{font-size:16px;}
+  .needs li.pendline, .needs li.pendline .strong{color:var(--muted);}
+  .needs li .pill{vertical-align:middle;margin-left:4px;}
   .valby{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--muted);}
   .valby svg.i{width:14px;height:14px;color:var(--gold);flex:none;}
   .valby b{color:var(--ink);}
@@ -676,6 +678,15 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Montants à valider':'Amounts to validate','En attente de validation par un admin':'Awaiting validation by an admin','Valider':'Validate','Refuser':'Refuse',
+  'Montant validé':'Amount validated','Refusé':'Refused','Enregistré : en attente de validation par un admin':'Saved: awaiting validation by an admin',
+  'Les montants saisis à Bujumbura comptent après votre validation.':'Amounts entered in Bujumbura count after your validation.',
+  'Chaque montant que vous saisissez compte après validation par un admin.':'Every amount you enter counts after an admin validates it.',
+  'Refuser ce nouveau compte ? Il sera supprimé.':'Refuse this new account? It will be deleted.',"Refuser ce nouveau solde de départ ? L'ancien est conservé.":'Refuse this new starting balance? The old one is kept.',
+  'Refuser cette opération ? Elle sera supprimée.':'Refuse this operation? It will be deleted.','Refuser ce montant ? La vente reste enregistrée mais ne sera plus rattachée à ce compte.':'Refuse this amount? The sale stays recorded but is no longer linked to this account.',
+  'Voir et valider':'See and validate',
+});
+Object.assign(EN, {
   'Super administrateur':'Super administrator','Liste des comptes, en lecture seule.':'List of accounts, read only.','En attente':'Pending',
   'Seul le super administrateur peut activer un compte, changer un rôle, un mot de passe ou supprimer un accès. Pour une demande, contactez-le.':'Only the super administrator can activate an account, change a role or a password, or remove access. Contact them for any request.',
 });
@@ -747,6 +758,13 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(\d+) montant\(s\) saisi\(s\) à Bujumbura à valider$/, '$1 amount(s) entered in Bujumbura to validate'],
+  [/^Nouveau compte (.+) \((.+)\) : solde de départ$/, 'New account $1 ($2): starting balance'],
+  [/^Nouveau solde de départ pour (.+) \(actuel (.+)\)$/, 'New starting balance for $1 (current $2)'],
+  [/^Nouveau solde proposé : (.+)$/, 'New balance proposed: $1'],
+  [/^Transfert de (.+) vers (.+)$/, 'Transfer from $1 to $2'], [/^Entrée d'argent sur (.+)$/, 'Money in on $1'], [/^Sortie d'argent de (.+)$/, 'Money out of $1'],
+  [/^Vente (.+) × (.+) arrivée sur (.+)$/, 'Sale $1 × $2 received on $3'],
+  [/^(.+), saisi par (.+)$/, (m,a,b)=>`${a.replace(' à ',' at ')}, entered by ${b}`],
   [/^(\d+) opération\(s\), par Bujumbura ou un admin$/, '$1 operation(s), by Bujumbura or an admin'],
   [/^(\d+) opération\(s\) saisie\(s\) par Kenya$/, '$1 operation(s) entered by Kenya'],
   [/^(\d+) opération\(s\) de Kenya à confirmer\.$/, '$1 operation(s) from Kenya to confirm.'],
@@ -1625,19 +1643,70 @@ function compteLines(c){
   const L = [];
   state.ventes.filter(s=>s.compte_id===c.id).forEach(s=>{
     const v = vsById(s.versement_id);
-    L.push({ ts:s.created_at, d:s.date, label:`Vente ${fmt(s.quantite)} ${s.devise} × ${fmt(s.taux)}${v ? `, envoi de ${v.agent_nom}` : ''}`, amt:+s.net_bif||0 });
+    L.push({ ts:s.created_at, d:s.date, pend: s.compte_valide===false, label:`Vente ${fmt(s.quantite)} ${s.devise} × ${fmt(s.taux)}${v ? `, envoi de ${v.agent_nom}` : ''}`, amt:+s.net_bif||0 });
   });
   state.transactions.filter(t=>t.paye_depuis===c.id && t.statut==='PAYEE').forEach(t=>{
     L.push({ ts:t.valide_le||t.created_at, d:t.date, label:`Payé à ${t.beneficiaire}${+t.frais_paiement_bif ? `, frais ${fmt(t.frais_paiement_bif,0)}` : ''}`, amt:-((+t.montant_bif||0)+(+t.frais_paiement_bif||0)) });
   });
   state.mouvements.forEach(m=>{
     const de = compteById(m.compte_de), vers = compteById(m.compte_vers), note = m.note ? ` (${m.note})` : '';
-    if(m.compte_vers===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, label: m.type==='TRANSFERT' ? `Transfert depuis ${de ? de.nom : '?'}${note}` : `Entrée d'argent${note}`, amt:+m.montant });
-    if(m.compte_de===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, label: (m.type==='TRANSFERT' ? `Transfert vers ${vers ? vers.nom : '?'}` : `Sortie d'argent`) + (+m.frais ? `, frais ${fmt(m.frais,0)}` : '') + note, amt:-((+m.montant)+(+m.frais||0)) });
+    const pend = m.statut==='ATTENTE';
+    if(m.compte_vers===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, pend, label: m.type==='TRANSFERT' ? `Transfert depuis ${de ? de.nom : '?'}${note}` : `Entrée d'argent${note}`, amt:+m.montant });
+    if(m.compte_de===c.id) L.push({ ts:m.created_at, d:m.date, mv:m.id, pend, label: (m.type==='TRANSFERT' ? `Transfert vers ${vers ? vers.nom : '?'}` : `Sortie d'argent`) + (+m.frais ? `, frais ${fmt(m.frais,0)}` : '') + note, amt:-((+m.montant)+(+m.frais||0)) });
   });
   return L.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
 }
-function compteSolde(c){ return (+c.solde_depart||0) + compteLines(c).reduce((a,l)=>a+l.amt,0); }
+/* only validated amounts count: starting balance of a validated account, validated sales and movements */
+function compteSolde(c){ return (c.valide===false ? 0 : (+c.solde_depart||0)) + compteLines(c).reduce((a,l)=>a+(l.pend ? 0 : l.amt),0); }
+/* everything the Bujumbura validator entered that an admin still has to validate */
+function pendingValidations(){
+  const out = [];
+  state.comptes.filter(c=>c.actif && c.valide===false).forEach(c=>out.push({ kind:'acct', id:c.id, ts:c.created_at, by:c.propose_par,
+    label:`Nouveau compte ${c.nom} (${c.type}) : solde de départ`, amt:+c.solde_depart||0 }));
+  state.comptes.filter(c=>c.actif && c.valide!==false && c.solde_propose!=null).forEach(c=>out.push({ kind:'solde', id:c.id, ts:c.created_at, by:c.propose_par,
+    label:`Nouveau solde de départ pour ${c.nom} (actuel ${fmt(c.solde_depart,0)})`, amt:+c.solde_propose }));
+  state.mouvements.filter(m=>m.statut==='ATTENTE').forEach(m=>{
+    const de = compteById(m.compte_de), vers = compteById(m.compte_vers);
+    const label = m.type==='TRANSFERT' ? `Transfert de ${de?de.nom:'?'} vers ${vers?vers.nom:'?'}${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`
+      : m.type==='ENTREE' ? `Entrée d'argent sur ${vers?vers.nom:'?'}` : `Sortie d'argent de ${de?de.nom:'?'}${+m.frais?`, frais ${fmt(m.frais,0)}`:''}`;
+    out.push({ kind:'mv', id:m.id, ts:m.created_at, by:m.saisi_par, label: label + (m.note ? ` (${m.note})` : ''), amt: m.type==='SORTIE' ? -(+m.montant) : +m.montant });
+  });
+  state.ventes.filter(x=>x.compte_id && x.compte_valide===false).forEach(x=>{
+    const c = compteById(x.compte_id), v = vsById(x.versement_id);
+    out.push({ kind:'vente', id:x.id, ts:x.created_at, by:x.saisi_par, label:`Vente ${fmt(x.quantite)} ${x.devise} × ${fmt(x.taux)} arrivée sur ${c?c.nom:'?'}${v?`, envoi de ${v.agent_nom}`:''}`, amt:+x.net_bif||0 });
+  });
+  return out.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
+}
+function pendingValidationsPanel(){
+  const list = pendingValidations();
+  if(!list.length) return '';
+  const admin = isAdmin();
+  return panel(admin ? 'Montants à valider' : 'En attente de validation par un admin', 'hourglass', `<ul class="ledger">${list.map(x=>`
+    <li class="pend"><div class="ledger-l"><span class="sub">${fmtDT(x.ts)}${x.by ? `, saisi par ${esc(x.by)}` : ''}</span><b>${esc(x.label)}</b></div>
+      <div class="ledger-r"><span class="strong ${x.amt<0?'cell-bad':'cell-good'}">${x.amt>0?'+':''}${fmt(x.amt,0)} BIF</span>
+      ${admin ? `<div class="actions"><button class="btn good sm" onclick="validateEntry('${x.kind}','${x.id}')">${ic('check')}Valider</button><button class="btn ghost sm" onclick="refuseEntry('${x.kind}','${x.id}')">Refuser</button></div>` : `<span class="pill envoye">${ic('hourglass')}À valider</span>`}</div>
+    </li>`).join('')}</ul>`, { flush:true, cls:'flag-warn', right:`<span class="count">${list.length}</span>` });
+}
+function validateEntry(kind, id){
+  const now = new Date().toISOString(), me = state.profile.nom;
+  let q;
+  if(kind==='acct') q = sb.from('comptes').update({ valide:true, valide_par:me, valide_le:now }).eq('id', id);
+  else if(kind==='solde'){ const c = compteById(id); q = sb.from('comptes').update({ solde_depart:c.solde_propose, solde_propose:null, valide:true, valide_par:me, valide_le:now }).eq('id', id); }
+  else if(kind==='mv') q = sb.from('mouvements').update({ statut:'OK', valide_par:me, valide_le:now }).eq('id', id);
+  else q = sb.from('ventes').update({ compte_valide:true, compte_valide_par:me, compte_valide_le:now }).eq('id', id);
+  run(q, 'Montant validé');
+}
+function refuseEntry(kind, id){
+  const msg = kind==='acct' ? 'Refuser ce nouveau compte ? Il sera supprimé.' : kind==='solde' ? "Refuser ce nouveau solde de départ ? L'ancien est conservé."
+    : kind==='mv' ? 'Refuser cette opération ? Elle sera supprimée.' : 'Refuser ce montant ? La vente reste enregistrée mais ne sera plus rattachée à ce compte.';
+  if(!ask(msg)) return;
+  let q;
+  if(kind==='acct') q = sb.from('comptes').delete().eq('id', id);
+  else if(kind==='solde') q = sb.from('comptes').update({ solde_propose:null }).eq('id', id);
+  else if(kind==='mv') q = sb.from('mouvements').delete().eq('id', id);
+  else q = sb.from('ventes').update({ compte_id:null, compte_valide:true }).eq('id', id);
+  run(q, 'Refusé');
+}
 function soldeTotal(){ return comptesActifs().reduce((a,c)=>a+compteSolde(c),0); }
 /* best guess of the account used to pay a beneficiary: same name as the payout channel, else the last one used */
 function guessCompte(t){
@@ -1675,8 +1744,8 @@ function pageComptes(){
     return `<details class="need acct">
       <summary><span class="need-k">${ic(c.type==='Mobile' ? 'phone' : (c.type==='Cash' ? 'coins' : 'wallet'))}<b>${esc(c.nom)}</b><span class="sub">${esc(c.type)}</span></span><span class="need-v ${s<0?'cell-bad':''}">${fmt(s,0)} BIF</span></summary>
       <ul>
-        ${lines.slice(0,40).map(l=>`<li><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.mv ? ` <button class="linkbtn" onclick="deleteMouvement('${l.mv}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}
-        <li><span><span class="sub">${fmtLocalDate(c.created_at)}</span> Solde de départ</span><span class="strong">${fmt(c.solde_depart,0)}</span></li>
+        ${lines.slice(0,40).map(l=>`<li class="${l.pend?'pendline':''}"><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.pend ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${l.mv && (isAdmin() || l.pend) ? ` <button class="linkbtn" onclick="deleteMouvement('${l.mv}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}
+        <li class="${c.valide===false?'pendline':''}"><span><span class="sub">${fmtLocalDate(c.created_at)}</span> Solde de départ${c.valide===false ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${c.solde_propose!=null ? ` <span class="pill envoye">${ic('hourglass')}Nouveau solde proposé : ${fmt(c.solde_propose,0)}</span>` : ''}</span><span class="strong">${fmt(c.solde_depart,0)}</span></li>
       </ul>
       <div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>
     </details>`;
@@ -1685,13 +1754,14 @@ function pageComptes(){
       <div class="need total"><span><b>Total disponible</b> <span class="sub">${actifs.length} compte${actifs.length>1?'s':''}</span></span><span class="need-v ${total<0?'cell-bad':''}">${fmt(total,0)} BIF</span></div></div>`
     : emptyState('wallet', 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec la somme qu\'il contient aujourd\'hui.');
   return `
-    <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts.</p></div>${acts}</div>
+    <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants saisis à Bujumbura comptent après votre validation.' : 'Chaque montant que vous saisissez compte après validation par un admin.'}</p></div>${acts}</div>
     <div class="kpis">
       ${kpi('Disponible', 'wallet', fmt(total,0), 'BIF', 'Total de tous les comptes', '', true)}
       ${kpi('À payer', 'hourglass', fmt(aPayer,0), 'BIF', 'Bénéficiaires en attente')}
       ${kpi(apres >= 0 ? 'Reste après paiement' : 'Il manque', 'coins', fmt(Math.abs(apres),0), 'BIF', apres >= 0 ? 'Si tout est payé' : 'Vendre plus avant de tout payer', apres >= 0 ? 'cell-good' : 'cell-bad')}
     </div>
     ${sansCompteV || sansCompteP ? `<div class="msg bad">${ic('alert')}<span>${sansCompteV} vente(s) et ${sansCompteP} paiement(s) enregistrés sans compte : ils ne comptent pas dans les soldes.</span></div>` : ''}
+    ${pendingValidationsPanel()}
     ${panel('Soldes par compte', 'wallet', body, { flush:true })}
     <div class="note" style="margin-top:14px;">Chaque vente ajoute l'argent au compte où il est arrivé. Chaque bénéficiaire payé retire l'argent du compte utilisé, avec les frais. Pour déplacer de l'argent (par exemple de BANCOBU vers Lumicash), utilisez « Transfert entre comptes ».</div>`;
 }
@@ -1752,7 +1822,7 @@ async function saveCompte(id, f){
   if(!f.nom){ toast('Saisissez le nom du compte', 'bad'); return false; }
   if(isNaN(f.solde_depart)){ toast('Saisissez un montant valide', 'bad'); return false; }
   const q = id ? sb.from('comptes').update(f).eq('id', id) : sb.from('comptes').insert(f);
-  const ok = await run(q, id ? 'Compte modifié' : 'Compte ajouté');
+  const ok = await run(q, isAdmin() ? (id ? 'Compte modifié' : 'Compte ajouté') : 'Enregistré : en attente de validation par un admin');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
@@ -1765,7 +1835,7 @@ async function archiveCompte(id){
 async function saveMouvement(f){
   if(!(f.montant > 0)){ toast('Saisissez un montant valide', 'bad'); return false; }
   if(f.type==='TRANSFERT' && f.compte_de===f.compte_vers){ toast('Choisissez deux comptes différents', 'bad'); return false; }
-  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), 'Opération enregistrée');
+  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
@@ -2130,7 +2200,7 @@ function navItems(){
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
   items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
-  if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet' });
+  if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : 0 });
   items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
@@ -2428,6 +2498,7 @@ function dashboardStaff(){
       ${isAdmin() ? `<div class="actions desk-only"><button class="btn gold" onclick="setPage('new')">${ic('plus')}Nouvelle transaction</button></div>` : ''}
     </div>
     ${calebDashLine()}
+    ${isAdmin() && pendingValidations().length ? `<div class="msg bad toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${ic('alert')}<span><b>${pendingValidations().length} montant(s) saisi(s) à Bujumbura à valider</b> dans les comptes. <button class="linkbtn">Voir et valider</button></span></div>` : ''}
     <div class="kpis">
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
       ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', fmt(sum(todayTx,'montant_aed'))+' AED')}
