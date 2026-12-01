@@ -965,6 +965,8 @@ function siteUrl(){ return location.origin + location.pathname; }
 function signupLink(){ return siteUrl() + '#inscription'; }
 function role(){ return state.profile ? state.profile.role : null; }
 function isAdmin(){ return role()==='ADMIN'; }
+/* the Bujumbura validator never sees PHAVI's fees, profits or agent earnings */
+function seesMoney(){ return !isBuja(); }
 /* the super admin alone manages accounts and resets; other admins see everything and run the operations */
 function isSuper(){ return isAdmin() && !!(state.profile && state.profile.super_admin); }
 function roleName(p){ return p.role==='ADMIN' && p.super_admin ? 'Super administrateur' : (ROLES[p.role]||p.role); }
@@ -1609,7 +1611,7 @@ function txGroupStats(items){
     ['Argent des clients', `${fmt(sum(act,'montant_aed'))} AED`],
     ['Frais', `${fmt(sum(act,'frais_aed'))} AED`, 'cell-gold'],
     ['Profit', (()=>{ const ps = act.map(txProfit).filter(p=>p.total!=null); return `${fmt(ps.reduce((a,p)=>a+p.total,0),0)} BIF (${ps.length}/${act.length} vendues)`; })(), 'cell-good'],
-  ]);
+  ].filter(([l])=>seesMoney() || (l!=='Frais' && l!=='Profit')));
 }
 function vsGroupStats(items){
   const recu = items.filter(v=>v.statut==='RECU'), att = items.filter(v=>v.statut==='ENVOYE');
@@ -2199,9 +2201,9 @@ function navItems(){
   items.push({ id:'transactions', label: r==='AGENT' ? 'Mes transactions' : 'Transactions', short:'Transactions', icon:'list', badge: r!=='AGENT' ? txAPayer().length : 0 });
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
-  items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
+  if(r!=='BUJA') items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
   if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : 0 });
-  items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
+  if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
   return items;
@@ -2378,9 +2380,9 @@ function renderPage(){
     case 'edit': { const t = isAdmin() && state.transactions.find(x=>x.id===state.editId); return t ? pageNew(t) : pageTransactions(); }
     case 'transactions': return pageTransactions();
     case 'versements': return pageVersements();
-    case 'stats': return pageStats();
+    case 'stats': return isBuja() ? pageDashboard() : pageStats();
     case 'users': return isAdmin() ? pageUsers() : pageDashboard();
-    case 'profits': return isAgent() ? pageGains() : pageProfits();
+    case 'profits': return isBuja() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
     case 'comptes': return isAgent() ? pageDashboard() : pageComptes();
     case 'caleb': return isStaff() ? pageCaleb() : pageDashboard();
     case 'account': return pageAccount();
@@ -2502,7 +2504,7 @@ function dashboardStaff(){
     <div class="kpis">
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
       ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', fmt(sum(todayTx,'montant_aed'))+' AED')}
-      ${kpi("Frais aujourd'hui", 'coins', fmt(sum(todayTx,'frais_aed')), 'AED', '', 'gold')}
+      ${seesMoney() ? kpi("Frais aujourd'hui", 'coins', fmt(sum(todayTx,'frais_aed')), 'AED', '', 'gold') : ''}
       ${kpi('Argent encore chez les agents', 'wallet', fmt(T.reste||0), 'AED', 'Depuis le début', (T.reste||0)>0?'bad':'good')}
     </div>
     ${payoutNeedsPanel(state.transactions)}
@@ -2511,7 +2513,7 @@ function dashboardStaff(){
       ? `<h3 class="sectiontitle">${ic('hourglass')}Bénéficiaires à payer, agent par agent</h3>` + agentPanels(aPayer, 'tx', { cls:'flag-bad' })
       : panel('Tous les bénéficiaires sont payés', 'check', null, { cls:'calm' })}
     ${vs.length ? `<h3 class="sectiontitle">${ic('inbox')}Fonds envoyés par les agents, à confirmer</h3>` + agentPanels(vs, 'vs', { cls:'flag-warn' }) : ''}
-    ${panel('Résumé par agent', 'users', bilanList(all, true), { flush:true, right:`<span class="count">Depuis le début</span>` })}`;
+    ${seesMoney() ? panel('Résumé par agent', 'users', bilanList(all, true), { flush:true, right:`<span class="count">Depuis le début</span>` }) : ''}`;
 }
 
 /* New transaction */
@@ -2622,7 +2624,7 @@ function pageTransactions(){
     <div class="kpis">
       ${kpi('Transactions', 'list', act.length, '', `${act.filter(t=>t.statut==='EN_ATTENTE').length} à payer`)}
       ${kpi('Argent des clients', 'coins', fmt(sum(act,'montant_aed')), 'AED', '')}
-      ${kpi('Frais', 'coins', fmt(sum(act,'frais_aed')), 'AED', '', 'gold')}
+      ${seesMoney() ? kpi('Frais', 'coins', fmt(sum(act,'frais_aed')), 'AED', '', 'gold') : ''}
       ${kpi('Versé au Burundi', 'send', fmt(sum(act,'montant_bif'),0), 'BIF', '')}
     </div>
     ${isStaff() ? payoutNeedsPanel(list) : ''}
@@ -2661,16 +2663,16 @@ function txList(list){
   const staff = isStaff();
   const table = `<div class="only-desk tblwrap"><table><thead><tr>
       <th>Date</th>${staff?'<th>Agent</th>':''}<th>Client</th><th>Bénéficiaire</th>
-      <th class="r">Montant</th><th class="r">Taux</th><th class="r">À verser</th>${staff?'<th class="r">Profit</th>':''}<th>Statut</th><th></th>
+      <th class="r">Montant</th><th class="r">Taux</th><th class="r">À verser</th>${staff && seesMoney()?'<th class="r">Profit</th>':''}<th>Statut</th><th></th>
     </tr></thead><tbody>
     ${list.map(t=>`<tr>
       <td>${fmtLocalDate(t.created_at, t.date)}<div class="sub">${fmtTime(t.created_at)}</div></td>
       ${staff?`<td>${esc(t.agent_nom)}</td>`:''}
       <td>${esc(t.client)}${t.client_tel?`<div class="sub">${esc(t.client_tel)}</div>`:''}</td>
       <td><span class="strong">${esc(t.beneficiaire)}</span><div class="sub">${esc(t.mode_reception||'')} ${esc(t.beneficiaire_tel||'')}</div></td>
-      <td class="r">${fmt(t.montant_aed)} AED<div class="sub">+ ${fmt(t.frais_aed)} AED de frais</div>${t.methode_envoi?`<div class="sub">${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED</div>`:''}</td>
+      <td class="r">${fmt(t.montant_aed)} AED${seesMoney() ? `<div class="sub">+ ${fmt(t.frais_aed)} AED de frais</div>${t.methode_envoi?`<div class="sub">${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED</div>`:''}` : ''}</td>
       <td class="r">${fmt(t.taux_usd_bif)}<div class="sub">÷ ${fmt(t.taux_aed_usd,4)}</div></td>
-      <td class="r bif">${fmt(t.montant_bif,0)} BIF</td>${staff?`<td class="r">${profitCell(t)}</td>`:''}
+      <td class="r bif">${fmt(t.montant_bif,0)} BIF</td>${staff && seesMoney()?`<td class="r">${profitCell(t)}</td>`:''}
       <td>${statusPill(TX_STATUTS, t.statut)}${validatedBy(t)}${paidFrom(t)}</td>
       <td><div class="actions">${txActions(t)}</div></td>
     </tr>`).join('')}
@@ -2682,8 +2684,8 @@ function txList(list){
         <div class="bif">${fmt(t.montant_bif,0)} BIF</div>
       </div>
       <div class="meta" style="margin-top:6px;">${fmtDT(t.created_at)}, client ${esc(t.client)}${staff?`, agent ${esc(t.agent_nom)}`:''}</div>
-      <div class="meta">${fmt(t.montant_aed)} AED + ${fmt(t.frais_aed)} AED de frais, taux ${fmt(t.taux_usd_bif)}${t.methode_envoi?`, ${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED`:''}</div>
-      ${staff ? `<div class="profitline">Profit : ${profitCell(t)}</div>` : ''}
+      <div class="meta">${seesMoney() ? `${fmt(t.montant_aed)} AED + ${fmt(t.frais_aed)} AED de frais, taux ${fmt(t.taux_usd_bif)}${t.methode_envoi?`, ${esc(t.methode_envoi)} −${fmt(t.frais_envoi_aed)} AED`:''}` : `${fmt(t.montant_aed)} AED, taux ${fmt(t.taux_usd_bif)}`}</div>
+      ${staff && seesMoney() ? `<div class="profitline">Profit : ${profitCell(t)}</div>` : ''}
       ${validatedBy(t)}${paidFrom(t)}
       <div class="foot">${statusPill(TX_STATUTS, t.statut)}<div class="actions">${txActions(t)}</div></div>
     </div>`).join('')}</div>`;
