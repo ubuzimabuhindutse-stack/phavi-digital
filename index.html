@@ -704,6 +704,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Le montant envoyé n'est pas égal à l'argent des clients : ne peut pas être validé avant correction par un admin.":"The amount sent does not equal the clients' money: it cannot be validated until an admin corrects it.",'Montant corrigé':'Amount corrected',
+});
+Object.assign(EN, {
   "Calculé automatiquement : argent des clients cochés moins les frais d'envoi.":'Calculated automatically: money of the ticked clients minus the send fee.',
   "Aucun client coché : l'argent encore chez vous moins les frais d'envoi.":'No client ticked: the money still with you minus the send fee.',
   "Rien à envoyer : cochez les clients dont vous envoyez l'argent":'Nothing to send: tick the clients whose money you are sending',
@@ -862,6 +865,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Montant envoyé (.+) AED ≠ argent des clients (.+) AED \(frais d'envoi déduits\) : ne peut pas être validé\.$/, "Amount sent $1 AED ≠ clients' money $2 AED (send fee deducted): cannot be validated."],
+  [/^Corriger à (.+) AED$/, 'Correct to $1 AED'],
   [/^Argent reçu de Dubaï sur (.+?)(, envoi de (.+))?$/, (m,a,b,c)=>`Money received from Dubai on ${a}${c?`, transfer from ${c}`:''}`],
   [/^Argent reçu de Dubaï(, envoi de (.+))?$/, (m,a,b)=>`Money received from Dubai${b?`, transfer from ${b}`:''}`],
   [/^Compte (.+) ajouté \((.+)\), solde de départ$/, 'Account $1 added ($2), starting balance'],
@@ -2488,7 +2493,8 @@ function pageKenya(){
       <div class="row"><div style="min-width:0;"><div class="name">${esc(v.agent_nom)}</div>
         <div class="meta">${fmtDT(v.created_at)}, ${esc(v.methode_envoi||v.moyen||'')}${v.note?`, ${esc(v.note)}`:''}</div></div>
         <div class="bif">${fmt(v.montant_aed)} AED</div></div>
-      <div class="foot">${statusPill(VS_STATUTS, v.statut)}<div class="actions"><button class="btn gold sm" onclick="openModal('kenya','${v.id}')">${ic('check')}Valider la réception</button></div></div>
+      <div class="foot">${statusPill(VS_STATUTS, v.statut)}<div class="actions">${vsMismatch(v) ? '' : `<button class="btn gold sm" onclick="openModal('kenya','${v.id}')">${ic('check')}Valider la réception</button>`}</div></div>
+      ${mismatchNote(v)}
     </div>`;
   return `
     <div class="pagehead"><div><h1>Bonjour ${esc(firstName(state.profile.nom))}</h1><p>Envois M-Pesa des agents de Dubaï et votre compte avec PHAVI.</p></div>
@@ -3247,6 +3253,22 @@ function tooMuchBanner(){
 function openTxForVersement(){ return state.transactions.filter(t=>t.agent_id===state.profile.id && !t.versement_id && t.statut!=='ANNULEE'); }
 function amountToSend(t){ return (+t.montant_aed) + (+t.frais_aed) - (+t.frais_envoi_aed||0); }
 function linkedTx(v){ return state.transactions.filter(t=>t.versement_id===v.id); }
+/* a transfer must carry exactly the money of its clients: amount sent + send fee = what the clients paid */
+function vsAttendu(v){ const l = linkedTx(v).filter(t=>t.statut!=='ANNULEE'); if(!l.length) return null; return Math.round((l.reduce((a,t)=>a+(+t.montant_aed)+(+t.frais_aed||0),0) - (+v.frais_envoi_aed||0))*100)/100; }
+function vsMismatch(v){ const a = vsAttendu(v); return a != null && Math.abs(a - (+v.montant_aed)) > 0.01; }
+function mismatchNote(v){
+  if(v.statut!=='ENVOYE' || !vsMismatch(v)) return '';
+  const a = vsAttendu(v);
+  return `<div class="msg bad" style="margin:6px 0 0;padding:8px 10px;">${ic('alert')}<span>${seesMoney()
+    ? esc(tr(`Montant envoyé ${fmt(v.montant_aed)} AED ≠ argent des clients ${fmt(a)} AED (frais d'envoi déduits) : ne peut pas être validé.`))
+    : esc(tr("Le montant envoyé n'est pas égal à l'argent des clients : ne peut pas être validé avant correction par un admin."))}
+    ${isAdmin() ? `<button class="linkbtn" onclick="fixVsAmount('${v.id}')">${esc(tr(`Corriger à ${fmt(a)} AED`))}</button>` : ''}</span></div>`;
+}
+async function fixVsAmount(id){
+  const v = vsById(id), a = v && vsAttendu(v); if(a == null) return;
+  if(!ask(`Mettre cet envoi à ${fmt(a)} AED ? Faites-le seulement si ce montant est vraiment parti vers Bujumbura.`)) return;
+  run(sb.from('versements').update({ montant_aed: a }).eq('id', id), 'Montant corrigé');
+}
 function linkedCount(v){ return linkedTx(v).length; }
 function vsAmount(v){
   if(seesMoney()) return `${fmt(v.montant_aed)} AED`;
@@ -3261,7 +3283,7 @@ function vsFeeText(v){ return (+v.frais_envoi_aed>0 && seesMoney()) ? `${esc(v.m
 function vsActions(v){
   const a = [];
   const k = v.kenya_kes != null;
-  if(isStaff() && v.statut==='ENVOYE' && (!viaKenya(v) || isAdmin())) a.push(`<button class="btn good sm" onclick="confirmVersement('${v.id}')">${ic('check')}Confirmer la réception</button>`);
+  if(isStaff() && v.statut==='ENVOYE' && !vsMismatch(v) && (!viaKenya(v) || isAdmin())) a.push(`<button class="btn good sm" onclick="confirmVersement('${v.id}')">${ic('check')}Confirmer la réception</button>`);
   if(isAdmin() && k){
     a.push(`<button class="btn ghost sm" onclick="openModal('kenya','${v.id}')">${ic('edit')}Modifier</button>`);
     a.push(`<button class="btn ghost sm sq" onclick="unconfirmKenya('${v.id}')" title="Annuler la validation" aria-label="Annuler la validation">${ic('undo')}</button>`);
@@ -3286,14 +3308,14 @@ function vsList(list){
     </tr></thead><tbody>
     ${list.map(v=>`<tr>
       <td>${fmtLocalDate(v.created_at, v.date)}<div class="sub">${fmtTime(v.created_at)}</div></td>${staff?`<td>${esc(v.agent_nom)}</td>`:''}
-      <td class="r strong">${vsAmount(v)}${linkedDetails(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
+      <td class="r strong">${vsAmount(v)}${linkedDetails(v)}${mismatchNote(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
       <td>${statusPill(VS_STATUTS, v.statut)}${v.confirme_par?`<div class="sub">${esc(v.confirme_par)}, ${fmtDT(v.confirme_le)}</div>`:''}</td>
       <td><div class="actions">${vsActions(v)}</div></td>
     </tr>`).join('')}
     </tbody></table></div>`;
   const cards = `<div class="cards">${list.map(v=>`
     <div class="tcard">
-      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0 && seesMoney()?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}</div>
+      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0 && seesMoney()?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}${mismatchNote(v)}</div>
       <div class="bif">${vsAmount(v)}</div></div>
       <div class="foot">${statusPill(VS_STATUTS, v.statut)}<div class="actions">${vsActions(v)}</div></div>
     </div>`).join('')}</div>`;
