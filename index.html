@@ -275,6 +275,16 @@
   .need.check-ok, .need.check-bad{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 18px;font-size:13px;}
   .need.check-ok{color:var(--good);} .need.check-bad{color:var(--bad);background:var(--bad-soft);}
   .need.check-ok svg.i, .need.check-bad svg.i{width:15px;height:15px;vertical-align:-2px;}
+  .paidbox{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);}
+  .paidbox > div{display:grid;gap:1px;flex:1;min-width:0;}
+  .paidbox svg.i{color:var(--gold);flex:none;}
+  .paidbox .big{font-size:18px;white-space:nowrap;}
+  .flow{display:grid;gap:6px;margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);}
+  .flow-h, .flow-row{display:grid;grid-template-columns:minmax(0,1.3fr) auto 22px auto;gap:8px;align-items:center;}
+  .flow-h{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);}
+  .flow-h span:nth-child(2), .flow-h span:nth-child(4), .flow-v{text-align:right;white-space:nowrap;}
+  .flow-k{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .flow-arrow svg.i{width:16px;height:16px;color:var(--muted);}
   .valby{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--muted);}
   .valby svg.i{width:14px;height:14px;color:var(--gold);flex:none;}
   .valby b{color:var(--ink);}
@@ -682,6 +692,10 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "D'où vient l'argent de ce paiement ?":'Where did the money for this payment come from?','Vous avez payé':'You paid',
+  "Compte d'où vous avez pris cet argent":'Account you took this money from','Plus tard':'Later','Avant':'Before','Après':'After','Total disponible':'Total available',
+});
+Object.assign(EN, {
   'Le total est égal à la somme des comptes':'The total equals the sum of the accounts','Placer':'Place',
 });
 Object.assign(EN, {
@@ -795,6 +809,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(.+) baisse de (.+) BIF, le Compte total remonte d'autant\. Le total disponible ne change pas : le paiement l'a déjà fait baisser\.$/, '$1 goes down by $2 BIF and the Total account goes up by as much. The total available does not change: the payment already lowered it.'],
+  [/^Attention : (.+) n'a que (.+) BIF\.$/, 'Warning: $1 only has $2 BIF.'],
   [/^Somme des comptes : (.+) BIF, écart de (.+) BIF \((.*)\)$/, (m,a,b,c)=>`Sum of the accounts: ${a} BIF, gap of ${b} BIF (${c.replace(' à placer',' to place').replace(' en attente de validation',' awaiting validation')})`],
   [/^Paiement à placer :$/, 'Payment to place:'],
   [/^Transfert depuis (.+) pour (.+)$/, 'Transfer from $1 for $2'],
@@ -1841,6 +1857,20 @@ function aPlacer(){
 }
 /* next payment to place: the oldest Compte total payment without its placement */
 function nextAPlacer(){ return paiementsAPlacer().sort((a,b)=>String(a.valide_le).localeCompare(String(b.valide_le)))[0]; }
+/* placement window: where the money goes, account by account */
+function flowPreview(mf){
+  const box = document.getElementById('flowPreview'); if(!box) return;
+  const amt = +mf.dataset.amt || 0, c = compteById(mf.querySelector('[name=de]').value);
+  const before = c ? compteSolde(c) : 0, ct = soldeCompteTotal(), tot = soldeTotal();
+  const row = (name, a, b, cls) => `<div class="flow-row"><span class="flow-k">${esc(name)}</span><span class="flow-v">${fmt(a,0)}</span><span class="flow-arrow">${ic('arrow')}</span><span class="flow-v ${cls||''}"><b>${fmt(b,0)}</b></span></div>`;
+  box.innerHTML = `
+    <div class="flow-h"><span></span><span>Avant</span><span></span><span>Après</span></div>
+    ${row(c ? c.nom : '?', before, before - amt, before - amt < 0 ? 'cell-bad' : '')}
+    ${row(tr('Compte total'), ct, ct + amt, ct + amt === 0 ? 'cell-good' : '')}
+    ${row(tr('Total disponible'), tot, tot, '')}
+    <div class="sub" style="margin-top:6px;">${esc(tr(`${c ? c.nom : '?'} baisse de ${fmt(amt,0)} BIF, le Compte total remonte d'autant. Le total disponible ne change pas : le paiement l'a déjà fait baisser.`))}</div>
+    ${before - amt < 0 ? `<div class="cell-bad" style="margin-top:6px;">${esc(tr(`Attention : ${c.nom} n'a que ${fmt(before,0)} BIF.`))}</div>` : ''}`;
+}
 function openPlacement(){ const t = nextAPlacer(); openModal('mv', t ? 'VERS_TOTAL|' + t.id : 'VERS_TOTAL'); }
 function placerBanner(){
   const x = aPlacer(); if(!x || !isBuja()) return '';
@@ -1947,6 +1977,16 @@ function modalComptes(m){
     const [t, txid] = String(m.id || 'TRANSFERT').split('|');
     const ptx = txid && state.transactions.find(x=>x.id===txid);
     const pAmt = ptx ? (+ptx.montant_bif||0) + (+ptx.frais_paiement_bif||0) : 0;
+    if(ptx) return `
+      <h2>D'où vient l'argent de ce paiement ?</h2>
+      <form id="mvForm" autocomplete="off" data-tx="${ptx.id}" data-amt="${pAmt}">
+        <input type="hidden" name="type" value="VERS_TOTAL"><input type="hidden" name="montant" value="${pAmt}"><input type="hidden" name="frais" value="0">
+        <div class="paidbox">${ic('send')}<div><span class="sub">Vous avez payé</span><b>${esc(ptx.beneficiaire)}</b><span class="sub">${esc(ptx.mode_reception||'')} ${esc(ptx.beneficiaire_tel||'')}</span></div><b class="big">${fmt(pAmt,0)} BIF</b></div>
+        <div class="field"><label for="m-de">Compte d'où vous avez pris cet argent</label><select id="m-de" name="de">${compteOptions('', false)}</select></div>
+        <div class="flow" id="flowPreview"></div>
+        <div class="field"><label for="m-n">Note</label><input id="m-n" name="note" placeholder="Facultatif"></div>
+        <div class="actions" style="justify-content:flex-start;"><button class="btn gold" type="submit">${ic('check')}Enregistrer</button><button class="btn ghost" type="button" onclick="closeModal()">Plus tard</button></div>
+      </form>`;
     return `
       <h2>${t==='TRANSFERT' ? 'Transfert entre comptes' : t==='VERS_TOTAL' ? 'Transfert vers le Compte total' : 'Entrée ou sortie d\'argent'}</h2>
       <form id="mvForm" autocomplete="off" data-tx="${ptx ? ptx.id : ''}">
@@ -2039,10 +2079,12 @@ function attachComptesHandlers(){
       mf.querySelectorAll('[data-for=de]').forEach(el=>el.hidden = t==='ENTREE');
       mf.querySelectorAll('[data-for=vers]').forEach(el=>el.hidden = t==='SORTIE' || t==='VERS_TOTAL');
       mf.querySelectorAll('.vt-hint').forEach(el=>el.hidden = t!=='VERS_TOTAL');
+      if(mf.dataset.tx){ flowPreview(mf); return; }
       const h = mf.closest('.modal').querySelector('h2');
       h.textContent = tr(t==='TRANSFERT' ? 'Transfert entre comptes' : t==='VERS_TOTAL' ? 'Transfert vers le Compte total' : 'Entrée ou sortie d\'argent');
     };
     mf.querySelector('[name=type]').onchange = sync; sync();
+    if(mf.dataset.tx) mf.querySelector('[name=de]').onchange = ()=>flowPreview(mf);
     mf.onsubmit = async (e)=>{
       e.preventDefault();
       const fd = new FormData(mf), t = fd.get('type'), btn = mf.querySelector('button[type=submit]'); btn.disabled = true;
