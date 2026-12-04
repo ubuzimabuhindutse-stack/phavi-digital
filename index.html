@@ -285,6 +285,7 @@
   .seg-opt:has(input:checked){border-color:var(--gold);background:var(--gold-soft);}
   .seg-opt input{margin-top:3px;accent-color:var(--gold);width:18px;height:18px;min-height:0;padding:0;flex:none;box-shadow:none;}
   .seg-opt > span{display:grid;gap:2px;font-size:13.5px;}
+  .need.owner-head{background:var(--surface-2);border-top:1px solid var(--line);}
   .splitlist{display:grid;gap:8px;margin:0 0 10px;}
   .split-row{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;}
   .split-row label{display:grid;gap:1px;margin:0;}
@@ -703,6 +704,13 @@ const EN_RX = [
   [/^(.+), inscrit le (.+)$/, '$1, signed up $2'],
 ];
 
+Object.assign(EN, {
+  'Comptes de':'Accounts of','Validateur (propriétaire)':'Validator (owner)','— Choisir —':'— Choose —','Seul ce validateur verra ce compte et son argent.':'Only this validator will see this account and its money.',
+  'Seul un super administrateur peut créer ou modifier un compte':'Only a super admin can create or change an account','Seul un super administrateur peut créer ou modifier un compte.':'Only a super admin can create or change an account.',
+  'Choisissez le validateur':'Choose the validator','Reçu par':'Received by','Confirmé':'Confirmed','Fermer':'Close',
+  'Aucun compte pour le moment. Seul un super administrateur peut créer vos comptes.':'No account yet. Only a super admin can create your accounts.',
+  "Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec son validateur et la somme qu'il contient aujourd'hui.":'No account yet. Add each account (Lumicash, BANCOBU, cash…) with its validator and the amount it holds today.',
+});
 Object.assign(EN, {
   "Le montant envoyé n'est pas égal à l'argent des clients : ne peut pas être validé avant correction par un admin.":"The amount sent does not equal the clients' money: it cannot be validated until an admin corrects it.",'Montant corrigé':'Amount corrected',
 });
@@ -1563,6 +1571,7 @@ function salesBlock(v){
   if(!v.recu_montant) return v.taux_vente ? `<div class="sub">Ancien taux de vente : ${fmt(v.taux_vente)}</div>` : '';
   if(isBifRecu(v)){
     const x = vsSales(v)[0], c = x && x.compte_id && compteById(x.compte_id);
+    if(isBuja() && !c) return `<div class="sub">${esc(tr('Reçu par'))} ${esc(v.confirme_par||'?')}</div>`;
     return `<div class="salebox">${gapNote(v)}<div><b>${fmt(v.recu_montant,0)} BIF</b> ${esc(tr('reçus'))}${c ? ` ${esc(tr('sur'))} ${esc(c.nom)}` : ''}</div>
       ${x && x.compte_valide===false ? `<span class="pill envoye">${ic('hourglass')}À valider</span>` : x && x.compte_valide_par ? `<span class="sub">validé par ${esc(x.compte_valide_par)}</span>` : ''}</div>`;
   }
@@ -1916,7 +1925,7 @@ async function markDecisionsSeen(){
   render();
 }
 /* every transaction fee recorded on a payment: who paid it, why, from which account */
-function fraisTx(){ return state.transactions.filter(t=>t.statut==='PAYEE' && +t.frais_paiement_bif > 0).sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le))); }
+function fraisTx(){ return state.transactions.filter(t=>t.statut==='PAYEE' && +t.frais_paiement_bif > 0 && mesPaiements(t)).sort((a,b)=>String(b.valide_le).localeCompare(String(a.valide_le))); }
 function fraisPanel(){
   const F = fraisTx(); if(!F.length) return '';
   const nous = F.filter(t=>t.frais_paiement_qui!=='BENEF'), benef = F.filter(t=>t.frais_paiement_qui==='BENEF');
@@ -1941,7 +1950,7 @@ function historyEvents(){
   const E = [], nm = id => { const c = id && compteById(id); return c ? c.nom : null; };
   state.comptes.forEach(c=>E.push({ ts:c.created_at, type:'compte', comptes:[c.id], label:`Compte ${c.nom} ajouté (${c.type}), solde de départ`, amt:+c.solde_depart||0,
     status: c.valide===false ? 'ATTENTE' : 'OK', by: c.valide_par, who: c.propose_par }));
-  state.transactions.filter(t=>t.statut==='PAYEE').forEach(t=>{
+  state.transactions.filter(t=>t.statut==='PAYEE' && mesPaiements(t)).forEach(t=>{
     E.push({ ts:t.valide_le||t.created_at, type:'paiement', comptes:[t.paye_depuis||'TOTAL'], label:`Payé à ${t.beneficiaire} (${t.mode_reception||'?'}), depuis ${nm(t.paye_depuis) || tr('Compte total')}${feeText(t)}`,
       amt:-coutPaiement(t), status:'OK', who:t.valide_par });
   });
@@ -2036,11 +2045,15 @@ async function refuseEntry(kind, id){
   else q = sb.from('ventes').update({ compte_id:null, compte_valide:true }).eq('id', id);
   run(q, 'Refusé');
 }
+/* a validator only sees his own accounts, so only his own payments count for him */
+function mesPaiements(t){ return !isBuja() || t.paye_par_id===state.profile.id || (!t.paye_par_id && t.valide_par===state.profile.nom); }
+function validateurs(){ return state.profiles.filter(p=>p.role==='BUJA'); }
+function ownerName(c){ const p = c && c.proprietaire_id && profileById(c.proprietaire_id); return p ? p.nom : (c && c.propose_par) || '?'; }
 function comptesDepuis(){ return state.comptes.length ? state.comptes.map(c=>c.created_at).sort()[0] : null; }
 /* beneficiaries paid since the accounts exist without a specific account: they come off the "Compte total" */
 function paiementsTotal(){
   const since = comptesDepuis(); if(!since) return [];
-  return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
+  return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && mesPaiements(t) && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
 }
 function feesOnUs(t){ return t.frais_paiement_qui==='BENEF' ? 0 : (+t.frais_paiement_bif||0); }
 function coutPaiement(t){ return (+t.montant_bif||0) + feesOnUs(t); }
@@ -2132,9 +2145,9 @@ function pageComptes(){
   const acts = `<div class="actions">
       ${actifs.length > 1 ? `<button class="btn gold" onclick="openModal('mv','TRANSFERT')">${ic('send')}Transfert entre comptes</button>` : ''}
       ${actifs.length ? `<button class="btn ghost" onclick="openModal('mv','ENTREE')">${ic('plus')}Entrée / sortie</button>` : ''}
-      <button class="btn ${actifs.length ? 'ghost' : 'gold'}" onclick="openModal('acct','')">${ic('wallet')}Ajouter un compte</button>
+      ${isSuper() ? `<button class="btn ${actifs.length ? 'ghost' : 'gold'}" onclick="openModal('acct','')">${ic('wallet')}Ajouter un compte</button>` : ''}
     </div>`;
-  const list = actifs.map(c=>{
+  const acctHtml = c=>{
     const s = compteSolde(c), lines = compteLines(c);
     return `<details class="need acct">
       <summary><span class="need-k">${ic(c.type==='Mobile' ? 'phone' : (c.type==='Cash' ? 'coins' : 'wallet'))}<b>${esc(c.nom)}</b><span class="sub">${esc(c.type)}</span></span><span class="need-v ${s<0?'cell-bad':''}">${fmt(s,0)} BIF</span></summary>
@@ -2142,9 +2155,14 @@ function pageComptes(){
         ${lines.slice(0,40).map(l=>`<li class="${l.pend?'pendline':''}"><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.pend ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${l.by ? ` <span class="sub">validé par ${esc(l.by)}</span>` : ''}${l.mv && (isAdmin() || l.pend) ? ` <button class="linkbtn" onclick="deleteMouvement('${l.mv}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}
         <li class="${c.valide===false?'pendline':''}"><span><span class="sub">${fmtLocalDate(c.created_at)}</span> Solde de départ${c.valide_par ? ` <span class="sub">validé par ${esc(c.valide_par)}</span>` : ''}${c.valide===false ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${c.solde_propose!=null ? ` <span class="pill envoye">${ic('hourglass')}Nouveau solde proposé : ${fmt(c.solde_propose,0)}</span>` : ''}</span><span class="strong">${fmt(c.solde_depart,0)}</span></li>
       </ul>
-      <div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>
+      ${isSuper() ? `<div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>` : ''}
     </details>`;
-  }).join('');
+  };
+  const owners = [...new Set(actifs.map(c=>c.proprietaire_id||''))];
+  const list = isAdmin() && owners.length > 0
+    ? owners.map(o=>{ const cs1 = actifs.filter(c=>(c.proprietaire_id||'')===o);
+        return `<div class="need owner-head"><span>${ic('user')} <b>${esc(tr('Comptes de'))} ${esc(ownerName(cs1[0]))}</b></span><span class="need-v">${fmt(cs1.reduce((a,c)=>a+compteSolde(c),0),0)} BIF</span></div>` + cs1.map(acctHtml).join(''); }).join('')
+    : actifs.map(acctHtml).join('');
   const PT = paiementsTotal(), VT = versTotal(), sCT = soldeCompteTotal();
   const ctLines = [
     ...PT.map(t=>({ ts:t.valide_le, d:t.date, label:`Payé à ${t.beneficiaire}${t.mode_reception?`, ${t.mode_reception}`:''}${feeText(t)}`, amt:-(coutPaiement(t)) })),
@@ -2162,7 +2180,7 @@ function pageComptes(){
           ? `<div class="need check-ok"><span>${ic('check')} Le total est égal à la somme des comptes</span><span class="need-v">${fmt(sc,0)} BIF</span></div>`
           : `<div class="need check-bad"><span>${ic('alert')} Somme des comptes : ${fmt(sc,0)} BIF, écart de ${fmt(gap,0)} BIF${aPlacer() ? ` (${fmt(aPlacer(),0)} à placer` : ' ('}${wait ? `${aPlacer()?', ':''}${fmt(wait,0)} en attente de validation` : ''})</span>${aPlacer() && isBuja() ? `<button class="btn sm" onclick="openPlacement()">Placer</button>` : ''}</div>`; })()}
     </div>`
-    : emptyState('wallet', 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec la somme qu\'il contient aujourd\'hui.');
+    : emptyState('wallet', isSuper() ? 'Aucun compte pour le moment. Ajoutez chaque compte (Lumicash, BANCOBU, cash…) avec son validateur et la somme qu\'il contient aujourd\'hui.' : 'Aucun compte pour le moment. Seul un super administrateur peut créer vos comptes.');
   return `
     <div class="pagehead"><div><h1>Comptes et soldes</h1><p>L'argent disponible sur chaque compte, calculé à partir des ventes, des paiements et des transferts. ${isAdmin() ? 'Les montants que Bujumbura ajoute comptent après votre validation ; les paiements des bénéficiaires et leurs placements sont automatiques.' : 'Chaque montant que vous ajoutez compte après validation par un admin. Vos paiements de bénéficiaires comptent tout de suite.'}</p></div>${acts}</div>
     <div class="kpis">
@@ -2183,6 +2201,7 @@ function pageComptes(){
 
 function modalComptes(m){
   if(m.type==='acct'){
+    if(!isSuper()) return `<h2>Comptes</h2><p class="sub">Seul un super administrateur peut créer ou modifier un compte.</p><div class="actions" style="justify-content:flex-start;"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`;
     const c = compteById(m.id);
     return `
       <h2>${c ? 'Modifier le compte' : 'Ajouter un compte'}</h2>
@@ -2190,6 +2209,7 @@ function modalComptes(m){
         <div class="grid2">
           <div class="field"><label for="a-n">Nom du compte</label><input id="a-n" name="nom" required placeholder="Ex. Lumicash, BANCOBU, Cash" value="${c ? esc(c.nom) : ''}"></div>
           <div class="field"><label for="a-t">Type</label><select id="a-t" name="type">${COMPTE_TYPES.map(x=>`<option ${c && c.type===x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+          <div class="field"><label for="a-o">Validateur (propriétaire)</label><select id="a-o" name="owner" required>${validateurs().length > 1 && !c ? `<option value="">— Choisir —</option>` : ''}${validateurs().map(p=>`<option value="${p.id}" ${c && c.proprietaire_id===p.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}</select><span class="hint">Seul ce validateur verra ce compte et son argent.</span></div>
           <div class="field"><label for="a-s">Solde de départ (BIF)</label><input id="a-s" name="solde" type="text" pattern="-?[0-9][0-9 .,]*" inputmode="decimal" required value="${c ? esc(c.solde_depart) : ''}" placeholder="Ex. 2500000"><span class="hint">Ce qu'il y a sur le compte au moment où vous l'ajoutez. Les ventes et paiements suivants s'ajoutent ou se retirent automatiquement.</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;">
@@ -2265,8 +2285,10 @@ function modalComptes(m){
 async function saveCompte(id, f){
   if(!f.nom){ toast('Saisissez le nom du compte', 'bad'); return false; }
   if(isNaN(f.solde_depart)){ toast('Saisissez un montant valide', 'bad'); return false; }
+  if(!isSuper()){ toast('Seul un super administrateur peut créer ou modifier un compte', 'bad'); return false; }
+  if(!f.proprietaire_id){ toast('Choisissez le validateur', 'bad'); return false; }
   const q = id ? sb.from('comptes').update(f).eq('id', id) : sb.from('comptes').insert(f);
-  const ok = await run(q, isAdmin() ? (id ? 'Compte modifié' : 'Compte ajouté') : 'Enregistré : en attente de validation par un admin');
+  const ok = await run(q, id ? 'Compte modifié' : 'Compte ajouté');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
@@ -2307,7 +2329,7 @@ function attachComptesHandlers(){
     af.onsubmit = async (e)=>{
       e.preventDefault();
       const fd = new FormData(af), btn = af.querySelector('button[type=submit]'); btn.disabled = true;
-      const ok = await saveCompte(af.dataset.id, { nom:String(fd.get('nom')).trim(), type:fd.get('type'), solde_depart:Math.round(parseNum(fd.get('solde'))) });
+      const ok = await saveCompte(af.dataset.id, { nom:String(fd.get('nom')).trim(), type:fd.get('type'), solde_depart:Math.round(parseNum(fd.get('solde'))), proprietaire_id: fd.get('owner') || null });
       if(!ok) btn.disabled = false;
     };
   }
@@ -3272,6 +3294,7 @@ async function fixVsAmount(id){
 function linkedCount(v){ return linkedTx(v).length; }
 function vsAmount(v){
   if(seesMoney()) return `${fmt(v.montant_aed)} AED`;
+  if(isBuja() && isBifRecu(v) && !vsSales(v).some(x=>x.compte_id && compteById(x.compte_id))) return 'Confirmé';
   return v.recu_montant ? `${fmt(v.recu_montant)} ${esc(v.recu_devise||'')}` : 'À confirmer';
 }
 function linkedDetails(v){
