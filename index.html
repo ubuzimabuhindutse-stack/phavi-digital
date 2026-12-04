@@ -1948,7 +1948,7 @@ function fraisPanel(){
 /* one chronological history of everything that touched the Bujumbura accounts */
 function historyEvents(){
   const E = [], nm = id => { const c = id && compteById(id); return c ? c.nom : null; };
-  state.comptes.forEach(c=>E.push({ ts:c.created_at, type:'compte', comptes:[c.id], label:`Compte ${c.nom} ajouté (${c.type}), solde de départ`, amt:+c.solde_depart||0,
+  state.comptes.filter(c=>+c.solde_depart).forEach(c=>E.push({ ts:c.created_at, type:'compte', comptes:[c.id], label:`Compte ${c.nom} ajouté (${c.type}), solde de départ`, amt:+c.solde_depart||0,
     status: c.valide===false ? 'ATTENTE' : 'OK', by: c.valide_par, who: c.propose_par }));
   state.transactions.filter(t=>t.statut==='PAYEE' && mesPaiements(t)).forEach(t=>{
     E.push({ ts:t.valide_le||t.created_at, type:'paiement', comptes:[t.paye_depuis||'TOTAL'], label:`Payé à ${t.beneficiaire} (${t.mode_reception||'?'}), depuis ${nm(t.paye_depuis) || tr('Compte total')}${feeText(t)}`,
