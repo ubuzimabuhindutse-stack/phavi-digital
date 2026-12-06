@@ -291,6 +291,7 @@
   .groupe-sel select{flex:1;min-width:0;background:transparent;border:0;color:inherit;height:38px;font-weight:700;outline:none;}
   .groupe-sel select option{color:#121A2B;}
   .groupe-top{display:none;}
+  .groupe-banner{margin:0 0 16px;}
   @media (max-width:860px){ .groupe-top{display:block;margin:0 0 14px;} .groupe-top .groupe-sel{margin:0;border-color:var(--line);background:var(--surface);color:var(--ink);} }
   .grp-chips{display:flex;flex-wrap:wrap;gap:6px;}
   .grp-chips label{display:flex;align-items:center;gap:5px;font-size:13px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;cursor:pointer;margin:0;}
@@ -715,6 +716,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'seules les données de ce groupe sont affichées.':"only this group's data is shown.",'les données de tous les groupes sont additionnées.':"all groups' data is added up.",
+});
+Object.assign(EN, {
   'Supprimer définitivement':'Delete permanently','Pour confirmer, tapez SUPPRIMER':'To confirm, type SUPPRIMER',"Rien n'a été supprimé":'Nothing was deleted',
 });
 Object.assign(EN, {
@@ -1002,6 +1006,8 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"seules les données de ce groupe sont affichées.": "amakuru y'uyu mugwi gusa ni yo yerekanwa.",
+"les données de tous les groupes sont additionnées.": "amakuru y'imigwi yose yateranijwe hamwe.",
 "Supprimer définitivement": "Futa burundu",
 "Pour confirmer, tapez SUPPRIMER": "Kugira wemeze, andika SUPPRIMER",
 "Rien n'a été supprimé": "Nta kintu cafuswe",
@@ -2055,7 +2061,7 @@ async function loadAll(){
   state.journal = jv || [];
   state.comptesErr = !!e5;
   state.raw = { profiles: state.profiles, transactions: state.transactions, versements: state.versements, paiements: state.paiements,
-    ventes: state.ventes, comptes: state.comptes, mouvements: state.mouvements };
+    ventes: state.ventes, comptes: state.comptes, mouvements: state.mouvements, calebMv: state.calebMv, journal: state.journal };
   state.profilesAll = state.profiles;
   applyGroupe();
   render();
@@ -2081,6 +2087,16 @@ function applyGroupe(){
   state.ventes = R.ventes.filter(x=>vsIds.has(x.versement_id) || (x.compte_id && csIds.has(x.compte_id)));
   state.comptes = cs;
   state.mouvements = R.mouvements.filter(m=>csIds.has(m.compte_de) || csIds.has(m.compte_vers));
+  // Kenya's account and the admins' decisions: only what concerns this group
+  const txIds = new Set(state.transactions.map(t=>t.id)), vnom = (R.profiles.find(p=>p.id===g)||{}).nom;
+  state.calebMv = R.calebMv.filter(m=>m.transaction_id ? txIds.has(m.transaction_id) : (m.type==='NAOMIE' && vnom && (m.confirme_par===vnom || m.saisi_par===vnom)));
+  state.journal = R.journal.filter(j=>vnom && j.saisi_par===vnom);
+}
+function groupeBanner(){
+  if(!choisitGroupe()) return '';
+  const v = state.groupe && (state.profilesAll||[]).find(p=>p.id===state.groupe);
+  return v ? `<div class="msg groupe-banner">${ic('users')}<span><b>${esc(tr('Groupe de'))} ${esc(v.nom)}</b> · ${esc(tr('seules les données de ce groupe sont affichées.'))}</span></div>`
+    : `<div class="msg groupe-banner">${ic('users')}<span><b>${esc(tr('Tous les groupes'))}</b> · ${esc(tr('les données de tous les groupes sont additionnées.'))}</span></div>`;
 }
 function setGroupe(g){ state.groupe = g; applyGroupe(); render(); }
 function groupeSelect(){
@@ -3644,7 +3660,7 @@ function renderInner(){
         <div class="logo">${brandMark()}</div>
         <div class="topright">${langSwitch()}<button class="iconbtn" onclick="refresh()" aria-label="Actualiser">${ic('refresh')}</button></div>
       </header>
-      <main>${choisitGroupe() ? `<div class="groupe-top">${groupeSelect()}</div>` : ''}${renderPage()}</main>
+      <main>${choisitGroupe() ? `<div class="groupe-top">${groupeSelect()}</div>` : ''}${groupeBanner()}${renderPage()}</main>
     </div>
   </div>
   <nav class="tabbar" aria-label="Navigation">
