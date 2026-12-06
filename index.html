@@ -707,6 +707,10 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Voit les utilisateurs':'Sees the users','Ne voit pas les utilisateurs':'Does not see the users','Voir la page Utilisateurs':'See the Users page',
+  'Accès à la page Utilisateurs retiré':'Access to the Users page removed','Accès à la page Utilisateurs donné':'Access to the Users page given',
+});
+Object.assign(EN, {
   'Comptes de':'Accounts of','Validateur (propriétaire)':'Validator (owner)','— Choisir —':'— Choose —','Seul ce validateur verra ce compte et son argent.':'Only this validator will see this account and its money.',
   'Seul un super administrateur peut créer ou modifier un compte':'Only a super admin can create or change an account','Seul un super administrateur peut créer ou modifier un compte.':'Only a super admin can create or change an account.',
   'Choisissez le validateur':'Choose the validator','Reçu par':'Received by','Confirmé':'Confirmed','Fermer':'Close',
@@ -981,6 +985,11 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Voit les utilisateurs": "Abona abakoresha",
+"Ne voit pas les utilisateurs": "Ntabona abakoresha",
+"Voir la page Utilisateurs": "Kubona urupapuro rw'abakoresha",
+"Accès à la page Utilisateurs retiré": "Uburenganzira bwo kubona abakoresha bwakuweho",
+"Accès à la page Utilisateurs donné": "Uburenganzira bwo kubona abakoresha bwatanzwe",
 "Transactions": "Ibikorwa",
 "Transferts Dubaï → Bujumbura": "Irungika Dubai → Bujumbura",
 "envoi(s)": "ivyarungitswe",
@@ -3489,7 +3498,7 @@ function navItems(){
   if(seesComptes()) items.push({ id:'historique', label:'Historique', short:'Historique', icon:'clock' });
   if(seesComptes()) items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
   if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
-  if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
+  if(seesUsers()) items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
   return items;
 }
@@ -3666,7 +3675,7 @@ function renderPage(){
     case 'transactions': return pageTransactions();
     case 'versements': return pageVersements();
     case 'stats': return isBuja() ? pageDashboard() : pageStats();
-    case 'users': return isAdmin() ? pageUsers() : pageDashboard();
+    case 'users': return seesUsers() ? pageUsers() : pageDashboard();
     case 'profits': return isBuja() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
     case 'comptes': return seesComptes() ? pageComptes() : pageDashboard();
     case 'historique': return seesComptes() ? pageHistorique() : pageDashboard();
@@ -4247,6 +4256,12 @@ function exportCsv(list, name){
 }
 
 /* Users */
+/* the Users page: super admins, and the admins a super admin has given access to */
+function seesUsers(){ return isSuper() || (isAdmin() && !!(state.profile && state.profile.voit_utilisateurs)); }
+async function toggleVoitUsers(id){
+  const u = state.profiles.find(x=>x.id===id); if(!u) return;
+  run(sb.from('profiles').update({ voit_utilisateurs: !u.voit_utilisateurs }).eq('id', id), u.voit_utilisateurs ? 'Accès à la page Utilisateurs retiré' : 'Accès à la page Utilisateurs donné');
+}
 function pageUsers(){
   if(!isSuper()) return pageUsersReadOnly();
   const pending = pendingUsers();
@@ -4255,7 +4270,8 @@ function pageUsers(){
   const userActions = u => u.id===state.profile.id || u.super_admin ? '' : `
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
-      <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>`;
+      <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>
+      ${u.role==='ADMIN' ? `<button class="btn ${u.voit_utilisateurs ? 'good' : 'ghost'} sm" onclick="toggleVoitUsers('${u.id}')" title="Voir la page Utilisateurs">${ic('users')}${u.voit_utilisateurs ? 'Voit les utilisateurs' : 'Ne voit pas les utilisateurs'}</button>` : ''}`;
   return `
     <div class="pagehead"><div><h1>Utilisateurs</h1><p>Donnez ou retirez l'accès à l'application.</p></div></div>
     ${panel("Lien d'inscription pour les nouveaux agents", 'send', `
