@@ -2256,6 +2256,12 @@ async function deleteUserForever(id){
   await loadAll();
   toast(`${u.nom} a été supprimé définitivement`);
 }
+/* in a group: only its validator, its agents and the admins who can see it (new access requests stay visible) */
+function usersDuGroupe(){
+  const all = state.profilesAll||state.profiles, g = state.groupe;
+  if(!choisitGroupe() || !g) return all;
+  return all.filter(p=>p.id===state.profile.id || p.id===g || p.validateur_id===g || (p.role==='ADMIN' && (p.super_admin || adminVoitGroupe(p.id, g))));
+}
 function setAgentValidateur(id, v){
   const p = (state.profilesAll||[]).find(x=>x.id===id), vv = (state.profilesAll||[]).find(x=>x.id===v);
   if(!ask(v ? `Rattacher ${p ? p.nom : "l'agent"} au validateur ${vv ? vv.nom : ''} ? Ses transactions et ses envois passeront dans ce groupe.` : `Détacher ${p ? p.nom : "l'agent"} de son validateur ? Seuls les super admins verront ses transactions.`)){ render(); return; }
@@ -4382,7 +4388,7 @@ async function toggleVoitUsers(id){
 function pageUsers(){
   if(!isSuper()) return pageUsersReadOnly();
   const pending = pendingUsers();
-  const others = (state.profilesAll||state.profiles).filter(p=>p.statut!=='en_attente');
+  const others = usersDuGroupe().filter(p=>p.statut!=='en_attente');
   const roleOptions = sel => Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${sel===k?'selected':''}>${v}</option>`).join('');
   const userActions = u => u.id===state.profile.id || u.super_admin ? '' : `
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
@@ -4431,7 +4437,7 @@ function pageUsers(){
       <div class="sub" style="padding:10px 16px;">Désactiver bloque l'accès sans effacer l'historique. « Mot de passe » permet de définir un nouveau mot de passe quand l'email de réinitialisation n'arrive pas.</div>`, { flush:true })}`;
 }
 function pageUsersReadOnly(){
-  const list = (state.profilesAll||state.profiles).slice().sort((a,b)=>(b.super_admin?1:0)-(a.super_admin?1:0) || String(a.role).localeCompare(String(b.role)) || String(a.nom).localeCompare(String(b.nom)));
+  const list = usersDuGroupe().slice().sort((a,b)=>(b.super_admin?1:0)-(a.super_admin?1:0) || String(a.role).localeCompare(String(b.role)) || String(a.nom).localeCompare(String(b.nom)));
   const statut = u => u.statut==='actif' ? ['payee','Actif'] : u.statut==='en_attente' ? ['envoye','En attente'] : ['annulee','Inactif'];
   return `
     <div class="pagehead"><div><h1>Utilisateurs</h1><p>Liste des comptes, en lecture seule.</p></div></div>
