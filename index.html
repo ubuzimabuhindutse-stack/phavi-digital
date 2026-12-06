@@ -716,6 +716,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Comptes sans validation':'Accounts without validation','Comptes avec validation':'Accounts with validation','Exception retirée':'Exception removed','Exception donnée':'Exception given',
+});
+Object.assign(EN, {
   'seules les données de ce groupe sont affichées.':"only this group's data is shown.",'les données de tous les groupes sont additionnées.':"all groups' data is added up.",
 });
 Object.assign(EN, {
@@ -1006,6 +1009,10 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Comptes sans validation": "Konte zitabanje kwemezwa",
+"Comptes avec validation": "Konte zibanza kwemezwa",
+"Exception retirée": "Uburenganzira budasanzwe bwakuweho",
+"Exception donnée": "Uburenganzira budasanzwe bwatanzwe",
 "seules les données de ce groupe sont affichées.": "amakuru y'uyu mugwi gusa ni yo yerekanwa.",
 "les données de tous les groupes sont additionnées.": "amakuru y'imigwi yose yateranijwe hamwe.",
 "Supprimer définitivement": "Futa burundu",
@@ -2212,7 +2219,7 @@ async function saveRecvBif(id, bif, compte, note){
   const { error: e1 } = await sb.from('versements').update({ statut:'RECU', recu_montant: bif, recu_devise:'BIF', confirme_par: state.profile.nom, confirme_le: new Date().toISOString() }).eq('id', id);
   if(e1){ toast(e1.message, 'bad'); return false; }
   const ok = await run(sb.from('ventes').insert({ versement_id:id, devise:'BIF', quantite:bif, taux:1, mode_reception: c ? c.nom : null, compte_id: compte || null, frais_bif:0, note, saisi_par: state.profile.nom, date: today() }),
-    isAdmin() ? 'Réception confirmée' : 'Réception confirmée : montant en attente de validation par un admin');
+    isAdmin() || comptesLibres() ? 'Réception confirmée' : 'Réception confirmée : montant en attente de validation par un admin');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
@@ -2782,6 +2789,14 @@ function compteLines(c){
 function compteSolde(c){ return (c.valide===false ? 0 : (+c.solde_depart||0)) + compteLines(c).reduce((a,l)=>a+(l.pend ? 0 : l.amt),0); }
 /* everything the Bujumbura validator entered that an admin still has to validate */
 /* the Bujumbura accounts and their money: only the super admins and the validator who owns them */
+/* exception given by a super admin: this validator manages her own accounts without validation */
+function comptesLibres(){ return isBuja() && !!(state.profile && state.profile.comptes_libres); }
+function gereComptes(){ return isSuper() || comptesLibres(); }
+function toggleComptesLibres(id){
+  const u = (state.profilesAll||state.profiles).find(x=>x.id===id); if(!u) return;
+  if(!ask(u.comptes_libres ? `Retirer l'exception à ${u.nom} ? Ses nouveaux montants devront de nouveau être validés.` : `Donner à ${u.nom} tous les droits sur ses comptes, sans validation d'un super admin ?`)) return;
+  run(sb.from('profiles').update({ comptes_libres: !u.comptes_libres }).eq('id', id), u.comptes_libres ? 'Exception retirée' : 'Exception donnée');
+}
 function seesComptes(){ return isSuper() || isBuja(); }
 function pendingValidations(){
   const out = [];
@@ -3047,17 +3062,17 @@ function pageComptes(){
   const acts = `<div class="actions">
       ${actifs.length > 1 ? `<button class="btn gold" onclick="openModal('mv','TRANSFERT')">${ic('send')}Transfert entre comptes</button>` : ''}
       ${actifs.length ? `<button class="btn ghost" onclick="openModal('mv','ENTREE')">${ic('plus')}Entrée / sortie</button>` : ''}
-      ${isSuper() ? `<button class="btn ${actifs.length ? 'ghost' : 'gold'}" onclick="openModal('acct','')">${ic('wallet')}Ajouter un compte</button>` : ''}
+      ${gereComptes() ? `<button class="btn ${actifs.length ? 'ghost' : 'gold'}" onclick="openModal('acct','')">${ic('wallet')}Ajouter un compte</button>` : ''}
     </div>`;
   const acctHtml = c=>{
     const s = compteSolde(c), lines = compteLines(c);
     return `<details class="need acct">
       <summary><span class="need-k">${ic(c.type==='Mobile' ? 'phone' : (c.type==='Cash' ? 'coins' : 'wallet'))}<b>${esc(c.nom)}</b><span class="sub">${esc(c.type)}</span></span><span class="need-v ${s<0?'cell-bad':''}">${fmt(s,0)} BIF</span></summary>
       <ul>
-        ${lines.slice(0,40).map(l=>`<li class="${l.pend?'pendline':''}"><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.pend ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${l.by ? ` <span class="sub">validé par ${esc(l.by)}</span>` : ''}${l.mv && (isAdmin() || l.pend) ? ` <button class="linkbtn" onclick="deleteMouvement('${l.mv}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}
+        ${lines.slice(0,40).map(l=>`<li class="${l.pend?'pendline':''}"><span><span class="sub">${fmtLocalDate(l.ts, l.d)}</span> ${esc(l.label)}${l.pend ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${l.by ? ` <span class="sub">validé par ${esc(l.by)}</span>` : ''}${l.mv && (isAdmin() || l.pend || comptesLibres()) ? ` <button class="linkbtn" onclick="deleteMouvement('${l.mv}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>` : ''}</span><span class="strong ${l.amt<0?'cell-bad':'cell-good'}">${l.amt>0?'+':''}${fmt(l.amt,0)}</span></li>`).join('')}
         <li class="${c.valide===false?'pendline':''}"><span><span class="sub">${fmtLocalDate(c.created_at)}</span> Solde de départ${c.valide_par ? ` <span class="sub">validé par ${esc(c.valide_par)}</span>` : ''}${c.valide===false ? ` <span class="pill envoye">${ic('hourglass')}À valider</span>` : ''}${c.solde_propose!=null ? ` <span class="pill envoye">${ic('hourglass')}Nouveau solde proposé : ${fmt(c.solde_propose,0)}</span>` : ''}</span><span class="strong">${fmt(c.solde_depart,0)}</span></li>
       </ul>
-      ${isSuper() ? `<div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>` : ''}
+      ${gereComptes() ? `<div class="actions acct-acts"><button class="btn ghost sm" onclick="openModal('acct','${c.id}')">${ic('edit')}Modifier</button></div>` : ''}
     </details>`;
   };
   const owners = [...new Set(actifs.map(c=>c.proprietaire_id||''))];
@@ -3103,7 +3118,7 @@ function pageComptes(){
 
 function modalComptes(m){
   if(m.type==='acct'){
-    if(!isSuper()) return `<h2>Comptes</h2><p class="sub">Seul un super administrateur peut créer ou modifier un compte.</p><div class="actions" style="justify-content:flex-start;"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`;
+    if(!gereComptes()) return `<h2>Comptes</h2><p class="sub">Seul un super administrateur peut créer ou modifier un compte.</p><div class="actions" style="justify-content:flex-start;"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`;
     const c = compteById(m.id);
     return `
       <h2>${c ? 'Modifier le compte' : 'Ajouter un compte'}</h2>
@@ -3111,7 +3126,7 @@ function modalComptes(m){
         <div class="grid2">
           <div class="field"><label for="a-n">Nom du compte</label><input id="a-n" name="nom" required placeholder="Ex. Lumicash, BANCOBU, Cash" value="${c ? esc(c.nom) : ''}"></div>
           <div class="field"><label for="a-t">Type</label><select id="a-t" name="type">${COMPTE_TYPES.map(x=>`<option ${c && c.type===x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-          <div class="field"><label for="a-o">Validateur (propriétaire)</label><select id="a-o" name="owner" required>${validateurs().length > 1 && !c ? `<option value="">— Choisir —</option>` : ''}${validateurs().map(p=>`<option value="${p.id}" ${c && c.proprietaire_id===p.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}</select><span class="hint">Seul ce validateur verra ce compte et son argent.</span></div>
+          ${comptesLibres() ? `<input type="hidden" name="owner" value="${state.profile.id}">` : `<div class="field"><label for="a-o">Validateur (propriétaire)</label><select id="a-o" name="owner" required>${validateurs().length > 1 && !c ? `<option value="">— Choisir —</option>` : ''}${validateurs().map(p=>`<option value="${p.id}" ${c && c.proprietaire_id===p.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}</select><span class="hint">Seul ce validateur verra ce compte et son argent.</span></div>`}
           <div class="field"><label for="a-s">Solde de départ (BIF)</label><input id="a-s" name="solde" type="text" pattern="-?[0-9][0-9 .,]*" inputmode="decimal" required value="${c ? esc(c.solde_depart) : ''}" placeholder="Ex. 2500000"><span class="hint">Ce qu'il y a sur le compte au moment où vous l'ajoutez. Les ventes et paiements suivants s'ajoutent ou se retirent automatiquement.</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;">
@@ -3187,7 +3202,8 @@ function modalComptes(m){
 async function saveCompte(id, f){
   if(!f.nom){ toast('Saisissez le nom du compte', 'bad'); return false; }
   if(isNaN(f.solde_depart)){ toast('Saisissez un montant valide', 'bad'); return false; }
-  if(!isSuper()){ toast('Seul un super administrateur peut créer ou modifier un compte', 'bad'); return false; }
+  if(!gereComptes()){ toast('Seul un super administrateur peut créer ou modifier un compte', 'bad'); return false; }
+  if(comptesLibres()) f.proprietaire_id = state.profile.id;
   if(!f.proprietaire_id){ toast('Choisissez le validateur', 'bad'); return false; }
   const q = id ? sb.from('comptes').update(f).eq('id', id) : sb.from('comptes').insert(f);
   const ok = await run(q, id ? 'Compte modifié' : 'Compte ajouté');
@@ -3205,7 +3221,7 @@ async function saveMouvement(f){
   if(!(f.montant > 0)){ toast('Saisissez un montant valide', 'bad'); return false; }
   if(f.type==='TRANSFERT' && f.compte_de===f.compte_vers){ toast('Choisissez deux comptes différents', 'bad'); return false; }
   const auto = f.type==='VERS_TOTAL' && f.transaction_id;
-  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() || auto ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
+  const ok = await run(sb.from('mouvements').insert({ ...f, saisi_par: state.profile.nom, date: today() }), isAdmin() || auto || comptesLibres() ? 'Opération enregistrée' : 'Enregistré : en attente de validation par un admin');
   if(ok){ state.modal = null; render(); }
   return ok;
 }
@@ -4394,6 +4410,7 @@ function pageUsers(){
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
       <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>
+      ${u.role==='BUJA' ? `<button class="btn ${u.comptes_libres ? 'good' : 'ghost'} sm" onclick="toggleComptesLibres('${u.id}')">${ic('wallet')}${u.comptes_libres ? 'Comptes sans validation' : 'Comptes avec validation'}</button>` : ''}
       <button class="btn ghost sm" style="color:var(--bad);" onclick="deleteUserForever('${u.id}')">${ic('trash')}Supprimer définitivement</button>
       ${u.role==='ADMIN' ? `<button class="btn ${u.voit_utilisateurs ? 'good' : 'ghost'} sm" onclick="toggleVoitUsers('${u.id}')" title="Voir la page Utilisateurs">${ic('users')}${u.voit_utilisateurs ? 'Voit les utilisateurs' : 'Ne voit pas les utilisateurs'}</button>` : ''}`;
   return `
