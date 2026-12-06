@@ -296,6 +296,8 @@
   .grp-chips{display:flex;flex-wrap:wrap;gap:6px;}
   .grp-chips label{display:flex;align-items:center;gap:5px;font-size:13px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;cursor:pointer;margin:0;}
   .grp-chips label:has(input:checked){border-color:var(--gold);background:var(--gold-soft);}
+  .corr-note{display:flex;gap:8px;align-items:flex-start;margin:8px 0 0;padding:8px 10px;border-radius:10px;background:var(--gold-soft);font-size:13px;text-align:left;font-weight:400;}
+  .corr-banner > div{flex:1;}
   .splitlist{display:grid;gap:8px;margin:0 0 10px;}
   .split-row{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;}
   .split-row label{display:grid;gap:1px;margin:0;}
@@ -716,6 +718,16 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  "Corriger l'envoi":'Correct the transfer','déclaré':'declared','Aucune transaction':'No transaction',
+  "Cochez les transactions réellement couvertes par cet envoi. Celles que vous décochez reviennent chez l'agent.":'Tick the transactions this transfer really covers. Unticked ones go back to the agent.',
+  "Message à l'agent : ce que vous avez changé et pourquoi":'Message to the agent: what you changed and why',
+  "Ex. Tu as oublié la transaction de Irakoze ; la méthode était BOTIM, pas Binance.":'E.g. You forgot Irakoze\'s transaction; the method was BOTIM, not Binance.',
+  "Enregistrer et prévenir l'agent":'Save and tell the agent','Nouveau montant envoyé':'New amount sent','Aucun changement pour le moment.':'No change yet.',
+  "J'ai compris":'Understood',"Lu par l'agent":'Read by the agent',"Pas encore lu par l'agent":'Not yet read by the agent',
+  "Envoi corrigé : l'agent est prévenu":'Transfer corrected: the agent has been told',"Écrivez à l'agent ce que vous avez changé":'Write to the agent what you changed',
+  'Il faut au moins une transaction dans cet envoi':'This transfer needs at least one transaction',"Rien n'a changé":'Nothing changed',
+});
+Object.assign(EN, {
   'Voit AED et profits':'Sees AED and profits','Ne voit pas AED ni profits':'Does not see AED or profits','AED et profits cachés':'AED and profits hidden','AED et profits visibles':'AED and profits visible',
 });
 Object.assign(EN, {
@@ -905,6 +917,8 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^Votre envoi du (.+) a été corrigé par (.+)$/, 'Your transfer of $1 was corrected by $2'],
+  [/^Corrigé par (.+?), (.+)$/, 'Corrected by $1, $2'],
   [/^(.+) a été supprimé définitivement$/, '$1 was deleted permanently'],
   [/^Montant envoyé (.+) AED ≠ argent des clients (.+) AED \(frais d'envoi déduits\) : ne peut pas être validé\.$/, "Amount sent $1 AED ≠ clients' money $2 AED (send fee deducted): cannot be validated."],
   [/^Corriger à (.+) AED$/, 'Correct to $1 AED'],
@@ -1012,6 +1026,15 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Corriger l'envoi": "Kosora irungika",
+"déclaré": "ivyanditswe",
+"Message à l'agent : ce que vous avez changé et pourquoi": "Ubutumwa ku mukozi: ivyo wahinduye n'igituma",
+"Enregistrer et prévenir l'agent": "Bika umenyeshe umukozi",
+"Nouveau montant envoyé": "Amafaranga mashasha yarungitswe",
+"J'ai compris": "Ndabitahuye",
+"Lu par l'agent": "Umukozi yarabisomye",
+"Pas encore lu par l'agent": "Umukozi ntarabisoma",
+"Envoi corrigé : l'agent est prévenu": "Irungika ryakosowe: umukozi yamenyeshejwe",
 "Voit AED et profits": "Abona AED n'inyungu",
 "Ne voit pas AED ni profits": "Ntabona AED n'inyungu",
 "AED et profits cachés": "AED n'inyungu vyanyegejwe",
@@ -1706,6 +1729,8 @@ const RN = {
 "Enregistrer": "Bika"
 };
 const RN_RX = [
+  [/^Votre envoi du (.+) a été corrigé par (.+)$/, "Irungika ryawe ryo ku wa $1 ryakosowe na $2"],
+  [/^Corrigé par (.+?), (.+)$/, "Vyakosowe na $1, $2"],
   [/^(.+) a été supprimé définitivement$/, "$1 yafuswe burundu"],
   [/^Payée par$/, "Carishwe na"],
   [/^Annulée par$/, "Cahagaritswe na"],
@@ -2420,6 +2445,7 @@ function modalHtml(){
     return `<div class="modal-bg" onclick="closeModal(event)"><div class="modal" role="dialog" aria-modal="true">${b}</div></div>`;
   }
   const v = vsById(m.id); if(!v) return '';
+  if(m.type==='corrvs') return `<div class="modal-bg" onclick="closeModal(event)"><div class="modal" role="dialog" aria-modal="true">${modalCorrVs(v)}</div></div>`;
   if(m.type==='recvbif') return `<div class="modal-bg" onclick="closeModal(event)"><div class="modal" role="dialog" aria-modal="true">${modalRecvBif(v)}</div></div>`;
   let body = '';
   if(m.type==='recv'){
@@ -4199,7 +4225,26 @@ function pageVersements(){
 function chezMoi(){ const me = bilan(null, state.profile.id)[0]; return me ? Math.round((me.reste - me.envoyeAttente)*100)/100 : 0; }
 /* reminder to the agent when he keeps too much money without sending it to Bujumbura */
 const SEUIL_ENVOI = 4200;
-function tooMuchBanner(){
+function tooMuchBanner(){ return correctionsBanner() + tooMuchBanner0(); }
+function correctionsBanner(){
+  if(!isAgent()) return '';
+  const L = state.versements.filter(v=>v.agent_id===state.profile.id && v.corrige_le && v.correction_vue===false);
+  return L.map(v=>`<div class="msg bad corr-banner">${ic('alert')}<div><b>${esc(tr(`Votre envoi du ${fmtDT(v.created_at)} a été corrigé par ${v.corrige_par}`))}</b>
+    <div style="margin-top:4px;">${esc(v.correction_detail||'')}</div>
+    <div style="margin-top:4px;">« ${esc(v.correction_note||'')} »</div>
+    <button class="btn ghost sm" style="margin-top:8px;" onclick="correctionVue('${v.id}')">${ic('check')}${esc(tr("J'ai compris"))}</button></div></div>`).join('');
+}
+async function correctionVue(id){
+  const { error } = await sb.rpc('agent_correction_vue', { p_id:id });
+  if(error){ toast(error.message, 'bad'); return; }
+  await loadAll();
+}
+/* trace of the correction on the transfer itself, for everyone who sees it */
+function correctionNote(v){
+  if(!v.corrige_le) return '';
+  return `<div class="corr-note">${ic('edit')}<span><b>${esc(tr(`Corrigé par ${v.corrige_par}, ${fmtDT(v.corrige_le)}`))}</b>${seesMoney() || isAgent() ? ` · ${esc(v.correction_detail||'')}` : ''}<br><i>« ${esc(v.correction_note||'')} »</i>${isAgent() && v.correction_vue===false ? '' : (isStaff() ? ` <span class="sub">${esc(tr(v.correction_vue ? "Lu par l'agent" : "Pas encore lu par l'agent"))}</span>` : '')}</span></div>`;
+}
+function tooMuchBanner0(){
   if(!isAgent()) return '';
   const c = chezMoi();
   if(c <= SEUIL_ENVOI) return '';
@@ -4223,6 +4268,57 @@ async function fixVsAmount(id){
   const v = vsById(id), a = v && vsAttendu(v); if(a == null) return;
   if(!ask(`Mettre cet envoi à ${fmt(a)} AED ? Faites-le seulement si ce montant est vraiment parti vers Bujumbura.`)) return;
   run(sb.from('versements').update({ montant_aed: a }).eq('id', id), 'Montant corrigé');
+}
+/* ---------- an admin corrects a transfer declared by an agent ---------- */
+function corrTxChoices(v){
+  return state.transactions.filter(t=>t.agent_id===v.agent_id && t.statut!=='ANNULEE' && (t.versement_id===v.id || !t.versement_id))
+    .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+}
+function modalCorrVs(v){
+  const meth = v.methode_envoi || v.moyen || 'Binance', T = corrTxChoices(v);
+  return `
+    <h2>${esc(tr("Corriger l'envoi"))}</h2>
+    <p class="sub" style="margin:0 0 14px;">${esc(v.agent_nom)}, ${fmtDT(v.created_at)} · ${esc(tr('déclaré'))} : <b>${fmt(v.montant_aed)} AED</b>, ${esc(meth)}</p>
+    <form id="corrForm" autocomplete="off" data-id="${v.id}">
+      <div class="grid2">
+        <div class="field"><label for="cv-m">Méthode d'envoi</label><select id="cv-m" name="methode">${METHODES_ENVOI.map(x=>`<option value="${x}" ${x===meth?'selected':''}>${x}${FRAIS_METHODE[x]!=null?` (${fmt(FRAIS_METHODE[x])} AED)`:''}</option>`).join('')}</select></div>
+        <div class="field"><label for="cv-f">Frais d'envoi (AED)</label><input id="cv-f" name="frais" type="text" inputmode="decimal" value="${String(+v.frais_envoi_aed||0).replace('.', ',')}"></div>
+      </div>
+      <div class="field"><label>Transactions de cet envoi</label>
+        <div class="txpick" style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:12px;">${T.length ? T.map(t=>`
+          <label class="txpick-row" style="display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);margin:0;cursor:pointer;">
+            <input type="checkbox" name="tx" value="${t.id}" ${t.versement_id===v.id?'checked':''}>
+            <span style="flex:1;">${esc(t.beneficiaire)} <span class="sub">${esc(t.client||'')}, ${fmtLocalDate(t.created_at, t.date)}</span></span>
+            <b>${fmt((+t.montant_aed)+(+t.frais_aed||0))} AED</b></label>`).join('') : `<p class="sub" style="padding:10px;">${esc(tr('Aucune transaction'))}</p>`}</div>
+        <span class="hint">${esc(tr("Cochez les transactions réellement couvertes par cet envoi. Celles que vous décochez reviennent chez l'agent."))}</span></div>
+      <div class="msg" id="cv-prev" style="margin:0 0 12px;"></div>
+      <div class="field"><label for="cv-n">${esc(tr("Message à l'agent : ce que vous avez changé et pourquoi"))}</label><textarea id="cv-n" name="note" rows="3" required placeholder="${esc(tr("Ex. Tu as oublié la transaction de Irakoze ; la méthode était BOTIM, pas Binance."))}"></textarea></div>
+      <div class="actions" style="justify-content:flex-start;"><button class="btn good" type="submit">${ic('check')}${esc(tr("Enregistrer et prévenir l'agent"))}</button><button class="btn ghost" type="button" onclick="closeModal()">Annuler</button></div>
+    </form>`;
+}
+function corrPreview(f){
+  const v = vsById(f.dataset.id), fd = new FormData(f), ids = fd.getAll('tx'), fr = parseNum(fd.get('frais'))||0;
+  const T = state.transactions.filter(t=>ids.includes(t.id));
+  const total = Math.round((T.reduce((a,t)=>a+(+t.montant_aed)+(+t.frais_aed||0),0) - fr)*100)/100;
+  const old = linkedTx(v).map(t=>t.id), add = T.filter(t=>!old.includes(t.id)), rem = linkedTx(v).filter(t=>!ids.includes(t.id));
+  const meth = fd.get('methode'), oldMeth = v.methode_envoi || v.moyen || '';
+  const parts = [];
+  if(Math.abs(total - (+v.montant_aed)) > 0.004) parts.push(`Montant : ${fmt(v.montant_aed)} → ${fmt(total)} AED`);
+  if(meth !== oldMeth) parts.push(`Méthode : ${oldMeth || '—'} → ${meth}`);
+  if(Math.abs(fr - (+v.frais_envoi_aed||0)) > 0.004) parts.push(`Frais d'envoi : ${fmt(+v.frais_envoi_aed||0)} → ${fmt(fr)} AED`);
+  if(add.length) parts.push(`Transaction(s) ajoutée(s) : ${add.map(t=>t.beneficiaire).join(', ')}`);
+  if(rem.length) parts.push(`Transaction(s) retirée(s) : ${rem.map(t=>t.beneficiaire).join(', ')}`);
+  return { ids, fr, meth, total, n:T.length, detail: parts.join(' ; ') };
+}
+async function saveCorrVs(f){
+  const p = corrPreview(f), note = String(new FormData(f).get('note')||'').trim();
+  if(!p.n){ toast('Il faut au moins une transaction dans cet envoi', 'bad'); return false; }
+  if(!note){ toast("Écrivez à l'agent ce que vous avez changé", 'bad'); return false; }
+  if(!p.detail){ toast('Rien n\'a changé', 'bad'); return false; }
+  const { error } = await sb.rpc('admin_corriger_versement', { p_id:f.dataset.id, p_methode:p.meth, p_frais:p.fr, p_tx:p.ids, p_note:note, p_detail:p.detail });
+  if(error){ toast(error.message, 'bad'); return false; }
+  state.modal = null; await loadAll(); toast("Envoi corrigé : l'agent est prévenu");
+  return true;
 }
 function linkedCount(v){ return linkedTx(v).length; }
 function vsAmount(v){
@@ -4253,6 +4349,7 @@ function vsActions(v){
   if(isStaff() && v.statut==='RECU' && !k && !bif && v.recu_montant) a.push(`<button class="btn ghost sm" onclick="openModal('recv','${v.id}')">${ic('edit')}Modifier le reçu</button>`);
   if(isAdmin() && v.statut==='RECU' && !k && !bif && v.recu_montant && vsLeft(v) > 0) a.push(`<button class="btn gold sm" onclick="openModal('sale','${v.id}')">${ic('coins')}Vendre</button>`);
   if(isStaff() && v.statut==='RECU' && !k && !vsSales(v).length) a.push(`<button class="btn ghost sm sq" onclick="unconfirmVersement('${v.id}')" title="Annuler la confirmation" aria-label="Annuler la confirmation">${ic('undo')}</button>`);
+  if(isAdmin() && v.statut==='ENVOYE' && v.kenya_kes == null) a.push(`<button class="btn ghost sm" onclick="openModal('corrvs','${v.id}')">${ic('edit')}Corriger l'envoi</button>`);
   if(isAdmin() || (isAgent() && v.statut==='ENVOYE')) a.push(`<button class="btn ghost sm sq" onclick="deleteVersement('${v.id}')" title="Supprimer" aria-label="Supprimer">${ic('trash')}</button>`);
   return a.join('');
 }
@@ -4264,14 +4361,14 @@ function vsList(list){
     </tr></thead><tbody>
     ${list.map(v=>`<tr>
       <td>${fmtLocalDate(v.created_at, v.date)}<div class="sub">${fmtTime(v.created_at)}</div></td>${staff?`<td>${esc(v.agent_nom)}</td>`:''}
-      <td class="r strong">${vsAmount(v)}${linkedDetails(v)}${mismatchNote(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
+      <td class="r strong">${vsAmount(v)}${linkedDetails(v)}${mismatchNote(v)}${correctionNote(v)}</td><td style="min-width:220px;">${v.kenya_kes != null ? kenyaBlock(v) : (kenyaBlock(v) + (salesBlock(v) || (kenyaBlock(v) ? '' : '<span class="sub">—</span>')))}</td><td>${vsFeeText(v)}${v.note?`<div class="sub">${esc(v.note)}</div>`:''}</td>
       <td>${statusPill(VS_STATUTS, v.statut)}${v.confirme_par?`<div class="sub">${esc(v.confirme_par)}, ${fmtDT(v.confirme_le)}</div>`:''}</td>
       <td><div class="actions">${vsActions(v)}</div></td>
     </tr>`).join('')}
     </tbody></table></div>`;
   const cards = `<div class="cards">${list.map(v=>`
     <div class="tcard">
-      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0 && seesMoney()?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}${mismatchNote(v)}</div>
+      <div class="row"><div><div class="name">${staff?esc(v.agent_nom):esc(v.moyen||'Envoi')}</div><div class="meta">${fmtDT(v.created_at)}${staff&&v.moyen?`, ${esc(v.moyen)}`:''}${v.note?`, ${esc(v.note)}`:''}</div>${kenyaBlock(v)}${v.kenya_kes != null ? '' : salesBlock(v)}${+v.frais_envoi_aed>0 && seesMoney()?`<div class="meta">${vsFeeText(v)}</div>`:''}${linkedDetails(v)}${mismatchNote(v)}${correctionNote(v)}</div>
       <div class="bif">${vsAmount(v)}</div></div>
       <div class="foot">${statusPill(VS_STATUTS, v.statut)}<div class="actions">${vsActions(v)}</div></div>
     </div>`).join('')}</div>`;
@@ -4731,6 +4828,14 @@ function attachPageHandlers(){
 
   attachComptesHandlers();
   attachKenyaHandlers();
+  const cf = document.getElementById('corrForm');
+  if(cf){
+    const prev = document.getElementById('cv-prev'), fee = cf.querySelector('[name=frais]');
+    const upd = ()=>{ const p = corrPreview(cf); prev.innerHTML = `<span><b>${esc(tr('Nouveau montant envoyé'))} : ${fmt(p.total)} AED</b> (${p.n} transaction(s))<br>${esc(p.detail || tr('Aucun changement pour le moment.'))}</span>`; };
+    cf.querySelector('[name=methode]').addEventListener('change', e=>{ const x = FRAIS_METHODE[e.target.value]; if(x!=null) fee.value = String(x).replace('.', ','); upd(); });
+    cf.addEventListener('input', upd); cf.addEventListener('change', upd); upd();
+    cf.onsubmit = async (e)=>{ e.preventDefault(); const b = cf.querySelector('button[type=submit]'); b.disabled = true; if(!await saveCorrVs(cf)) b.disabled = false; };
+  }
   const rbf = document.getElementById('recvBifForm');
   if(rbf){
     rbf.querySelector('[name=bif]').focus();
