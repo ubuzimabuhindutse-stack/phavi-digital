@@ -287,6 +287,14 @@
   .seg-opt > span{display:grid;gap:2px;font-size:13.5px;}
   .need.owner-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 18px;background:var(--surface-2);border-top:1px solid var(--line);}
   .need.owner-head > span:first-child{display:flex;align-items:center;gap:8px;}
+  .groupe-sel{display:flex;align-items:center;gap:8px;margin:0 4px 14px;padding:0 10px;border:1px solid rgba(255,255,255,.25);border-radius:10px;color:inherit;}
+  .groupe-sel select{flex:1;min-width:0;background:transparent;border:0;color:inherit;height:38px;font-weight:700;outline:none;}
+  .groupe-sel select option{color:#121A2B;}
+  .groupe-top{display:none;}
+  @media (max-width:860px){ .groupe-top{display:block;margin:0 0 14px;} .groupe-top .groupe-sel{margin:0;border-color:var(--line);background:var(--surface);color:var(--ink);} }
+  .grp-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .grp-chips label{display:flex;align-items:center;gap:5px;font-size:13px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;cursor:pointer;margin:0;}
+  .grp-chips label:has(input:checked){border-color:var(--gold);background:var(--gold-soft);}
   .splitlist{display:grid;gap:8px;margin:0 0 10px;}
   .split-row{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;}
   .split-row label{display:grid;gap:1px;margin:0;}
@@ -707,6 +715,11 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Groupe de':'Group of','Tous les groupes':'All groups','— Aucun validateur —':'— No validator —','Validateur (pour un agent)':'Validator (for an agent)',
+  'Choisissez le validateur de Bujumbura de cet agent':"Choose this agent's Bujumbura validator",'Validateur mis à jour':'Validator updated',
+  'Groupe ajouté':'Group added','Groupe retiré':'Group removed','Groupe':'Group','Groupes visibles':'Visible groups','Validateur':'Validator',
+});
+Object.assign(EN, {
   'Voit les utilisateurs':'Sees the users','Ne voit pas les utilisateurs':'Does not see the users','Voir la page Utilisateurs':'See the Users page',
   'Accès à la page Utilisateurs retiré':'Access to the Users page removed','Accès à la page Utilisateurs donné':'Access to the Users page given',
 });
@@ -985,6 +998,17 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Groupe de": "Umugwi wa",
+"Tous les groupes": "Imigwi yose",
+"— Aucun validateur —": "— Nta wemeza —",
+"Validateur (pour un agent)": "Uwemeza (ku mukozi)",
+"Choisissez le validateur de Bujumbura de cet agent": "Hitamwo uwemeza w'i Bujumbura w'uyu mukozi",
+"Validateur mis à jour": "Uwemeza yavuguruwe",
+"Groupe ajouté": "Umugwi wongewemwo",
+"Groupe retiré": "Umugwi wakuweho",
+"Groupe": "Umugwi",
+"Groupes visibles": "Imigwi abona",
+"Validateur": "Uwemeza",
 "Voit les utilisateurs": "Abona abakoresha",
 "Ne voit pas les utilisateurs": "Ntabona abakoresha",
 "Voir la page Utilisateurs": "Kubona urupapuro rw'abakoresha",
@@ -2007,6 +2031,8 @@ async function loadAll(){
     isAgent() ? Promise.resolve({ data: [] }) : sb.from('caleb_mouvements').select('*').order('created_at',{ascending:false}),
     isStaff() ? sb.from('journal_validations').select('*').order('created_at',{ascending:false}).limit(200) : Promise.resolve({ data: [] }),
   ]);
+  const { data: ag } = isAdmin() ? await sb.from('admin_groupes').select('*') : { data: [] };
+  state.adminGroupes = ag || [];
   if(e1 || e2) toast('Chargement incomplet : ' + ((e1||e2).message), 'bad');
   state.profiles = profiles || [];
   const meRow = state.profile && state.profiles.find(x=>x.id===state.profile.id);
@@ -2020,7 +2046,41 @@ async function loadAll(){
   state.calebMv = cmv || [];
   state.journal = jv || [];
   state.comptesErr = !!e5;
+  state.raw = { profiles: state.profiles, transactions: state.transactions, versements: state.versements, paiements: state.paiements,
+    ventes: state.ventes, comptes: state.comptes, mouvements: state.mouvements };
+  state.profilesAll = state.profiles;
+  applyGroupe();
   render();
+}
+/* ---------- groups: a Bujumbura validator and the Dubai agents who send him beneficiaries ---------- */
+function groupesVisibles(){ return (state.profilesAll||state.profiles).filter(p=>p.role==='BUJA'); }
+function choisitGroupe(){ return isAdmin() && groupesVisibles().length > 1; }
+function applyGroupe(){
+  const R = state.raw; if(!R) return;
+  const G = groupesVisibles();
+  let g = state.groupe;
+  if(!choisitGroupe()) g = '';
+  else if(g === undefined || (g && !G.some(v=>v.id===g))) g = G[0].id;   // by default one group at a time
+  state.groupe = g;
+  if(!g){ Object.assign(state, R); return; }
+  const agents = new Set(R.profiles.filter(p=>p.validateur_id===g).map(p=>p.id));
+  const vs = R.versements.filter(v=>agents.has(v.agent_id)), vsIds = new Set(vs.map(v=>v.id));
+  const cs = R.comptes.filter(c=>c.proprietaire_id===g), csIds = new Set(cs.map(c=>c.id));
+  state.profiles = R.profiles.filter(p=>p.id===g || agents.has(p.id) || p.role!=='AGENT' && p.role!=='BUJA');
+  state.transactions = R.transactions.filter(t=>agents.has(t.agent_id));
+  state.versements = vs;
+  state.paiements = R.paiements.filter(x=>agents.has(x.agent_id));
+  state.ventes = R.ventes.filter(x=>vsIds.has(x.versement_id) || (x.compte_id && csIds.has(x.compte_id)));
+  state.comptes = cs;
+  state.mouvements = R.mouvements.filter(m=>csIds.has(m.compte_de) || csIds.has(m.compte_vers));
+}
+function setGroupe(g){ state.groupe = g; applyGroupe(); render(); }
+function groupeSelect(){
+  if(!choisitGroupe()) return '';
+  const G = groupesVisibles();
+  return `<label class="groupe-sel">${ic('users')}<select onchange="setGroupe(this.value)" aria-label="Groupe">
+    ${G.map(v=>`<option value="${v.id}" ${state.groupe===v.id?'selected':''}>${esc(tr('Groupe de'))} ${esc(v.nom)}</option>`).join('')}
+    <option value="" ${!state.groupe?'selected':''}>${esc(tr('Tous les groupes'))}</option></select></label>`;
 }
 async function refresh(){ await loadAll(); toast('Données à jour'); }
 /* keep notifications fresh: reload quietly every 2 minutes and when the page comes back to the foreground */
@@ -2151,11 +2211,30 @@ function deleteVersement(id){
 async function activateUser(id){
   const sel = document.getElementById('role-'+id);
   const r = sel ? sel.value : 'AGENT';
-  const ok = await run(sb.from('profiles').update({ statut:'actif', role:r, can_edit: r==='ADMIN', pays: r==='AGENT' ? 'Dubaï' : r==='KENYA' ? 'Kenya' : 'Burundi' }).eq('id', id));
+  const vsel = document.getElementById('val-'+id), vid = vsel ? vsel.value : '';
+  if(r==='AGENT' && validateurs().length && !vid){ toast("Choisissez le validateur de Bujumbura de cet agent", 'bad'); return; }
+  const ok = await run(sb.from('profiles').update({ statut:'actif', role:r, can_edit: r==='ADMIN', pays: r==='AGENT' ? 'Dubaï' : r==='KENYA' ? 'Kenya' : 'Burundi', validateur_id: r==='AGENT' ? (vid || null) : null }).eq('id', id));
   if(!ok) return;
   await sb.rpc('admin_confirm_user', { target:id });
   const p = profileById(id);
   toast(`Accès donné à ${p ? p.nom : "l'utilisateur"}`);
+}
+function setAgentValidateur(id, v){
+  const p = (state.profilesAll||[]).find(x=>x.id===id), vv = (state.profilesAll||[]).find(x=>x.id===v);
+  if(!ask(v ? `Rattacher ${p ? p.nom : "l'agent"} au validateur ${vv ? vv.nom : ''} ? Ses transactions et ses envois passeront dans ce groupe.` : `Détacher ${p ? p.nom : "l'agent"} de son validateur ? Seuls les super admins verront ses transactions.`)){ render(); return; }
+  run(sb.from('profiles').update({ validateur_id: v || null }).eq('id', id), 'Validateur mis à jour');
+}
+function adminVoitGroupe(a, v){ return (state.adminGroupes||[]).some(g=>g.admin_id===a && g.validateur_id===v); }
+function toggleAdminGroupe(a, v, on){
+  run(on ? sb.from('admin_groupes').insert({ admin_id:a, validateur_id:v }) : sb.from('admin_groupes').delete().eq('admin_id', a).eq('validateur_id', v), on ? 'Groupe ajouté' : 'Groupe retiré');
+}
+function liensCell(u){
+  if(u.role==='AGENT') return `<select style="height:36px;font-size:14px;min-width:170px;" onchange="setAgentValidateur('${u.id}', this.value)" aria-label="Validateur">
+      <option value="">${esc(tr('— Aucun validateur —'))}</option>${validateurs().map(v=>`<option value="${v.id}" ${u.validateur_id===v.id?'selected':''}>${esc(v.nom)}</option>`).join('')}</select>`;
+  if(u.role==='ADMIN' && !u.super_admin) return validateurs().length ? `<div class="grp-chips">${validateurs().map(v=>`<label><input type="checkbox" ${adminVoitGroupe(u.id, v.id)?'checked':''} onchange="toggleAdminGroupe('${u.id}','${v.id}',this.checked)">${esc(v.nom)}</label>`).join('')}</div>` : '<span class="sub">—</span>';
+  if(u.role==='ADMIN') return `<span class="sub">${esc(tr('Tous les groupes'))}</span>`;
+  if(u.role==='BUJA') { const n = (state.profilesAll||[]).filter(a=>a.validateur_id===u.id).length; return `<span class="sub">${n} agent(s)</span>`; }
+  return '<span class="sub">—</span>';
 }
 function refuseUser(id){
   const p = profileById(id);
@@ -2200,7 +2279,7 @@ async function resetUserPassword(id){
 /* ---------- Calculations ---------- */
 function txAPayer(){ return state.transactions.filter(t=>t.statut==='EN_ATTENTE'); }
 function vsAConfirmer(){ return state.versements.filter(v=>v.statut==='KENYA' || (v.statut==='ENVOYE' && !viaKenya(v))); }
-function pendingUsers(){ return state.profiles.filter(p=>p.statut==='en_attente'); }
+function pendingUsers(){ return (state.profilesAll||state.profiles).filter(p=>p.statut==='en_attente'); }
 function activeTx(range, agentId){
   return state.transactions.filter(t=>t.statut!=='ANNULEE' && inRange(t.date, range) && (!agentId || t.agent_id===agentId));
 }
@@ -2827,7 +2906,7 @@ async function refuseEntry(kind, id){
 }
 /* a validator only sees his own accounts, so only his own payments count for him */
 function mesPaiements(t){ return !isBuja() || t.paye_par_id===state.profile.id || (!t.paye_par_id && t.valide_par===state.profile.nom); }
-function validateurs(){ return state.profiles.filter(p=>p.role==='BUJA'); }
+function validateurs(){ return (state.profilesAll||state.profiles).filter(p=>p.role==='BUJA'); }
 function ownerName(c){ const p = c && c.proprietaire_id && profileById(c.proprietaire_id); return p ? p.nom : (c && c.propose_par) || '?'; }
 function comptesDepuis(){ return state.comptes.length ? state.comptes.map(c=>c.created_at).sort()[0] : null; }
 /* beneficiaries paid since the accounts exist without a specific account: they come off the "Compte total" */
@@ -3529,6 +3608,7 @@ function renderInner(){
   <div class="shell">
     <aside class="side">
       <div class="logo">${brandMark()}</div>
+      ${groupeSelect()}
       ${items.map(i=>`<button class="navlink ${state.page===i.id?'active':''}" onclick="setPage('${i.id}')">${ic(i.icon)}<span>${i.label}</span>${i.badge?`<span class="badge">${i.badge}</span>`:''}</button>`).join('')}
       <div class="side-lang">${langSwitch()}</div>
       <div class="me">
@@ -3543,7 +3623,7 @@ function renderInner(){
         <div class="logo">${brandMark()}</div>
         <div class="topright">${langSwitch()}<button class="iconbtn" onclick="refresh()" aria-label="Actualiser">${ic('refresh')}</button></div>
       </header>
-      <main>${renderPage()}</main>
+      <main>${choisitGroupe() ? `<div class="groupe-top">${groupeSelect()}</div>` : ''}${renderPage()}</main>
     </div>
   </div>
   <nav class="tabbar" aria-label="Navigation">
@@ -4265,7 +4345,7 @@ async function toggleVoitUsers(id){
 function pageUsers(){
   if(!isSuper()) return pageUsersReadOnly();
   const pending = pendingUsers();
-  const others = state.profiles.filter(p=>p.statut!=='en_attente');
+  const others = (state.profilesAll||state.profiles).filter(p=>p.statut!=='en_attente');
   const roleOptions = sel => Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${sel===k?'selected':''}>${v}</option>`).join('');
   const userActions = u => u.id===state.profile.id || u.super_admin ? '' : `
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
@@ -4280,20 +4360,23 @@ function pageUsers(){
     ${panel(`Demandes d'accès en attente`, 'hourglass', pending.length ? `
       <div class="only-desk tblwrap"><table><thead><tr><th>Nom</th><th>Email</th><th>Inscrit le</th><th>Rôle à donner</th><th></th></tr></thead><tbody>
         ${pending.map(u=>`<tr><td class="strong">${esc(u.nom)}</td><td>${esc(u.email||'')}</td><td>${fmtDT(u.created_at)}</td>
-          <td><select id="role-${u.id}" style="height:36px;font-size:14px;">${roleOptions('AGENT')}</select></td>
+          <td><select id="role-${u.id}" style="height:36px;font-size:14px;">${roleOptions('AGENT')}</select>
+            ${validateurs().length ? `<select id="val-${u.id}" style="height:36px;font-size:14px;margin-top:6px;display:block;" aria-label="Validateur"><option value="">${esc(tr('Validateur (pour un agent)'))}</option>${validateurs().map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('')}</select>` : ''}</td>
           <td><div class="actions"><button class="btn good sm" onclick="activateUser('${u.id}')">${ic('check')}Donner l'accès</button><button class="btn ghost sm" onclick="refuseUser('${u.id}')">Refuser</button></div></td></tr>`).join('')}
       </tbody></table></div>
       <div class="cards">${pending.map(u=>`
         <div class="tcard"><div class="name">${esc(u.nom)}</div><div class="meta">${esc(u.email||'')}, inscrit le ${fmtDT(u.created_at)}</div>
           <div class="field" style="margin:10px 0 0;"><label for="role-m-${u.id}">Rôle à donner</label><select id="role-m-${u.id}" onchange="document.getElementById('role-${u.id}').value=this.value">${roleOptions('AGENT')}</select></div>
+          ${validateurs().length ? `<div class="field" style="margin:8px 0 0;"><label for="val-m-${u.id}">Validateur (pour un agent)</label><select id="val-m-${u.id}" onchange="document.getElementById('val-${u.id}').value=this.value"><option value="">—</option>${validateurs().map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('')}</select></div>` : ''}
           <div class="foot"><span></span><div class="actions"><button class="btn good sm" onclick="activateUser('${u.id}')">${ic('check')}Donner l'accès</button><button class="btn ghost sm" onclick="refuseUser('${u.id}')">Refuser</button></div></div>
         </div>`).join('')}</div>` : emptyState('check', 'Aucune demande en attente.'), { cls: pending.length ? 'flag-warn' : '', flush:true, right:`<span class="count">${pending.length}</span>` })}
     ${panel('Comptes', 'users', `
-      <div class="only-desk tblwrap"><table><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Statut</th><th></th></tr></thead><tbody>
+      <div class="only-desk tblwrap"><table><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Groupe</th><th>Statut</th><th></th></tr></thead><tbody>
         ${others.map(u=>`<tr>
           <td class="strong">${esc(u.nom)}${u.id===state.profile.id?' <span class="sub">(vous)</span>':''}</td>
           <td>${esc(u.email||'')}</td>
           <td>${u.id===state.profile.id || u.super_admin ? `<span class="pill role">${esc(roleName(u))}</span>` : `<select style="height:36px;font-size:14px;min-width:190px;" onchange="setUserRole('${u.id}', this.value)">${roleOptions(u.role)}</select>`}</td>
+          <td>${liensCell(u)}</td>
           <td><span class="pill ${u.statut==='actif'?'payee':'annulee'}">${u.statut==='actif'?'Actif':'Inactif'}</span></td>
           <td><div class="actions">${userActions(u)}</div></td>
         </tr>`).join('')}
@@ -4304,12 +4387,13 @@ function pageUsers(){
           <span class="pill ${u.statut==='actif'?'payee':'annulee'}">${u.statut==='actif'?'Actif':'Inactif'}</span></div>
           ${u.id===state.profile.id || u.super_admin ? `<div style="margin-top:8px;"><span class="pill role">${esc(roleName(u))}</span></div>` : `
           <div class="field" style="margin:10px 0 0;"><label for="ur-${u.id}">Rôle</label><select id="ur-${u.id}" onchange="setUserRole('${u.id}', this.value)">${roleOptions(u.role)}</select></div>
+          ${u.role==='AGENT' || (u.role==='ADMIN' && !u.super_admin) ? `<div class="field" style="margin:8px 0 0;"><label>${u.role==='AGENT' ? 'Validateur' : 'Groupes visibles'}</label>${liensCell(u)}</div>` : ''}
           <div class="actions" style="justify-content:flex-start;margin-top:10px;">${userActions(u)}</div>`}
         </div>`).join('')}</div>
       <div class="sub" style="padding:10px 16px;">Désactiver bloque l'accès sans effacer l'historique. « Mot de passe » permet de définir un nouveau mot de passe quand l'email de réinitialisation n'arrive pas.</div>`, { flush:true })}`;
 }
 function pageUsersReadOnly(){
-  const list = state.profiles.slice().sort((a,b)=>(b.super_admin?1:0)-(a.super_admin?1:0) || String(a.role).localeCompare(String(b.role)) || String(a.nom).localeCompare(String(b.nom)));
+  const list = (state.profilesAll||state.profiles).slice().sort((a,b)=>(b.super_admin?1:0)-(a.super_admin?1:0) || String(a.role).localeCompare(String(b.role)) || String(a.nom).localeCompare(String(b.nom)));
   const statut = u => u.statut==='actif' ? ['payee','Actif'] : u.statut==='en_attente' ? ['envoye','En attente'] : ['annulee','Inactif'];
   return `
     <div class="pagehead"><div><h1>Utilisateurs</h1><p>Liste des comptes, en lecture seule.</p></div></div>
