@@ -716,6 +716,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Voit AED et profits':'Sees AED and profits','Ne voit pas AED ni profits':'Does not see AED or profits','AED et profits cachés':'AED and profits hidden','AED et profits visibles':'AED and profits visible',
+});
+Object.assign(EN, {
   'Comptes sans validation':'Accounts without validation','Comptes avec validation':'Accounts with validation','Exception retirée':'Exception removed','Exception donnée':'Exception given',
 });
 Object.assign(EN, {
@@ -1009,6 +1012,10 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Voit AED et profits": "Abona AED n'inyungu",
+"Ne voit pas AED ni profits": "Ntabona AED n'inyungu",
+"AED et profits cachés": "AED n'inyungu vyanyegejwe",
+"AED et profits visibles": "AED n'inyungu biraboneka",
 "Comptes sans validation": "Konte zitabanje kwemezwa",
 "Comptes avec validation": "Konte zibanza kwemezwa",
 "Exception retirée": "Uburenganzira budasanzwe bwakuweho",
@@ -1941,7 +1948,14 @@ function signupLink(){ return siteUrl() + '#inscription'; }
 function role(){ return state.profile ? state.profile.role : null; }
 function isAdmin(){ return role()==='ADMIN'; }
 /* the Bujumbura validator never sees Ubuzima's fees, profits or agent earnings */
-function seesMoney(){ return !isBuja(); }
+/* a validator does not see AED, fees or profits, unless a super admin gives her that right (shareholder) */
+function voitArgent(){ return isBuja() && !!(state.profile && state.profile.voit_argent); }
+function seesMoney(){ return !isBuja() || voitArgent(); }
+function toggleVoitArgent(id){
+  const u = (state.profilesAll||state.profiles).find(x=>x.id===id); if(!u) return;
+  if(!ask(u.voit_argent ? `Cacher à ${u.nom} les montants en AED, les frais et les profits ?` : `Montrer à ${u.nom} les montants en AED, les frais et les profits de son groupe ?`)) return;
+  run(sb.from('profiles').update({ voit_argent: !u.voit_argent }).eq('id', id), u.voit_argent ? 'AED et profits cachés' : 'AED et profits visibles');
+}
 /* the super admin alone manages accounts and resets; other admins see everything and run the operations */
 function isSuper(){ return isAdmin() && !!(state.profile && state.profile.super_admin); }
 function roleName(p){ return p.role==='ADMIN' && p.super_admin ? 'Super administrateur' : (ROLES[p.role]||p.role); }
@@ -3632,10 +3646,10 @@ function navItems(){
   items.push({ id:'transactions', label: r==='AGENT' ? 'Mes transactions' : 'Transactions', short:'Transactions', icon:'list', badge: r!=='AGENT' ? txAPayer().length : 0 });
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
-  if(r!=='BUJA') items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
+  if(r!=='BUJA' || voitArgent()) items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
   if(seesComptes()) items.push({ id:'historique', label:'Historique', short:'Historique', icon:'clock' });
   if(seesComptes()) items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
-  if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
+  if(r!=='BUJA' || voitArgent()) items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(seesUsers()) items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
   return items;
@@ -3813,9 +3827,9 @@ function renderPage(){
     case 'edit': { const t = isAdmin() && state.transactions.find(x=>x.id===state.editId); return t ? pageNew(t) : pageTransactions(); }
     case 'transactions': return pageTransactions();
     case 'versements': return pageVersements();
-    case 'stats': return isBuja() ? pageDashboard() : pageStats();
+    case 'stats': return isBuja() && !voitArgent() ? pageDashboard() : pageStats();
     case 'users': return seesUsers() ? pageUsers() : pageDashboard();
-    case 'profits': return isBuja() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
+    case 'profits': return isBuja() && !voitArgent() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
     case 'comptes': return seesComptes() ? pageComptes() : pageDashboard();
     case 'historique': return seesComptes() ? pageHistorique() : pageDashboard();
     case 'caleb': return isStaff() ? pageCaleb() : pageDashboard();
@@ -4410,6 +4424,7 @@ function pageUsers(){
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
       <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>
+      ${u.role==='BUJA' ? `<button class="btn ${u.voit_argent ? 'good' : 'ghost'} sm" onclick="toggleVoitArgent('${u.id}')">${ic('trend')}${u.voit_argent ? 'Voit AED et profits' : 'Ne voit pas AED ni profits'}</button>` : ''}
       ${u.role==='BUJA' ? `<button class="btn ${u.comptes_libres ? 'good' : 'ghost'} sm" onclick="toggleComptesLibres('${u.id}')">${ic('wallet')}${u.comptes_libres ? 'Comptes sans validation' : 'Comptes avec validation'}</button>` : ''}
       <button class="btn ghost sm" style="color:var(--bad);" onclick="deleteUserForever('${u.id}')">${ic('trash')}Supprimer définitivement</button>
       ${u.role==='ADMIN' ? `<button class="btn ${u.voit_utilisateurs ? 'good' : 'ghost'} sm" onclick="toggleVoitUsers('${u.id}')" title="Voir la page Utilisateurs">${ic('users')}${u.voit_utilisateurs ? 'Voit les utilisateurs' : 'Ne voit pas les utilisateurs'}</button>` : ''}`;
