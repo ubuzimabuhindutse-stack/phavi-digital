@@ -2650,6 +2650,8 @@ function compteLines(c){
 /* only validated amounts count: starting balance of a validated account, validated sales and movements */
 function compteSolde(c){ return (c.valide===false ? 0 : (+c.solde_depart||0)) + compteLines(c).reduce((a,l)=>a+(l.pend ? 0 : l.amt),0); }
 /* everything the Bujumbura validator entered that an admin still has to validate */
+/* the Bujumbura accounts and their money: only the super admins and the validator who owns them */
+function seesComptes(){ return isSuper() || isBuja(); }
 function pendingValidations(){
   const out = [];
   state.comptes.filter(c=>c.actif && c.valide===false).forEach(c=>out.push({ kind:'acct', id:c.id, ts:c.created_at, by:c.propose_par,
@@ -3484,8 +3486,8 @@ function navItems(){
   items.push({ id:'versements', label: r==='AGENT' ? 'Envois à Bujumbura' : 'Fonds reçus de Dubaï', short: r==='AGENT' ? 'Envois' : 'Fonds', icon: r==='AGENT' ? 'send' : 'inbox', badge: r!=='AGENT' ? vsAConfirmer().length : 0 });
   if(r!=='AGENT' && kenyaActive()) items.push({ id:'caleb', label:`Compte de ${calebName()}`, short:'Kenya', icon:'send', badge: calebPending().length });
   if(r!=='BUJA') items.push({ id:'stats', label: r==='AGENT' ? 'Mes statistiques' : 'Statistiques', short:'Stats', icon:'chart' });
-  if(r==='BUJA' || r==='ADMIN') items.push({ id:'historique', label:'Historique', short:'Historique', icon:'clock' });
-  if(r!=='AGENT') items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
+  if(seesComptes()) items.push({ id:'historique', label:'Historique', short:'Historique', icon:'clock' });
+  if(seesComptes()) items.push({ id:'comptes', label: r==='BUJA' ? 'Mes comptes' : 'Comptes de Bujumbura', short:'Comptes', icon:'wallet', badge: r==='ADMIN' ? pendingValidations().length : newDecisions().length });
   if(r!=='BUJA') items.push({ id:'profits', label: r==='AGENT' ? 'Mes gains' : 'Profits', short: r==='AGENT' ? 'Gains' : 'Profits', icon:'trend' });
   if(r==='ADMIN') items.push({ id:'users', label:'Utilisateurs', icon:'users', badge: isSuper() ? pendingUsers().length : 0 });
   items.push({ id:'account', label:'Mon compte', icon:'user' });
@@ -3666,8 +3668,8 @@ function renderPage(){
     case 'stats': return isBuja() ? pageDashboard() : pageStats();
     case 'users': return isAdmin() ? pageUsers() : pageDashboard();
     case 'profits': return isBuja() ? pageDashboard() : isAgent() ? pageGains() : pageProfits();
-    case 'comptes': return isAgent() ? pageDashboard() : pageComptes();
-    case 'historique': return isStaff() ? pageHistorique() : pageDashboard();
+    case 'comptes': return seesComptes() ? pageComptes() : pageDashboard();
+    case 'historique': return seesComptes() ? pageHistorique() : pageDashboard();
     case 'caleb': return isStaff() ? pageCaleb() : pageDashboard();
     case 'account': return pageAccount();
     default: return pageDashboard();
@@ -3786,7 +3788,7 @@ function dashboardStaff(){
     ${calebDashLine()}
     ${placerBanner()}
     ${decisionsBanner(false)}
-    ${isAdmin() && pendingValidations().length ? `<div class="msg bad toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${ic('alert')}<span><b>${pendingValidations().length} montant(s) saisi(s) à Bujumbura à valider</b> dans les comptes. <button class="linkbtn">Voir et valider</button></span></div>` : ''}
+    ${isSuper() && pendingValidations().length ? `<div class="msg bad toomuch" style="cursor:pointer;" onclick="setPage('comptes')">${ic('alert')}<span><b>${pendingValidations().length} montant(s) saisi(s) à Bujumbura à valider</b> dans les comptes. <button class="linkbtn">Voir et valider</button></span></div>` : ''}
     <div class="kpis">
       ${kpi('À payer au Burundi', 'hourglass', aPayer.length, '', fmt(sum(aPayer,'montant_bif'),0)+' BIF', aPayer.length?'bad':'good', true)}
       ${kpi("Transactions aujourd'hui", 'calendar', todayTx.length, '', seesMoney() ? fmt(sum(todayTx,'montant_aed'))+' AED' : fmt(sum(todayTx,'montant_bif'),0)+' BIF')}
