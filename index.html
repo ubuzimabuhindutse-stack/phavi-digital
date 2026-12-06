@@ -715,6 +715,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Supprimer définitivement':'Delete permanently','Pour confirmer, tapez SUPPRIMER':'To confirm, type SUPPRIMER',"Rien n'a été supprimé":'Nothing was deleted',
+});
+Object.assign(EN, {
   'Groupe de':'Group of','Tous les groupes':'All groups','— Aucun validateur —':'— No validator —','Validateur (pour un agent)':'Validator (for an agent)',
   'Choisissez le validateur de Bujumbura de cet agent':"Choose this agent's Bujumbura validator",'Validateur mis à jour':'Validator updated',
   'Groupe ajouté':'Group added','Groupe retiré':'Group removed','Groupe':'Group','Groupes visibles':'Visible groups','Validateur':'Validator',
@@ -892,6 +895,7 @@ Object.assign(EN, {
   'Après cet envoi, il ne restera rien chez vous.':'After this transfer, nothing will be left with you.','Envoyer maintenant':'Send now','Validé le':'Validated on','Solde de départ':'Starting balance','Enregistrer':'Save',
 });
 EN_RX.push(
+  [/^(.+) a été supprimé définitivement$/, '$1 was deleted permanently'],
   [/^Montant envoyé (.+) AED ≠ argent des clients (.+) AED \(frais d'envoi déduits\) : ne peut pas être validé\.$/, "Amount sent $1 AED ≠ clients' money $2 AED (send fee deducted): cannot be validated."],
   [/^Corriger à (.+) AED$/, 'Correct to $1 AED'],
   [/^Argent reçu de Dubaï sur (.+?)(, envoi de (.+))?$/, (m,a,b,c)=>`Money received from Dubai on ${a}${c?`, transfer from ${c}`:''}`],
@@ -998,6 +1002,9 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Supprimer définitivement": "Futa burundu",
+"Pour confirmer, tapez SUPPRIMER": "Kugira wemeze, andika SUPPRIMER",
+"Rien n'a été supprimé": "Nta kintu cafuswe",
 "Groupe de": "Umugwi wa",
 "Tous les groupes": "Imigwi yose",
 "— Aucun validateur —": "— Nta wemeza —",
@@ -1679,6 +1686,7 @@ const RN = {
 "Enregistrer": "Bika"
 };
 const RN_RX = [
+  [/^(.+) a été supprimé définitivement$/, "$1 yafuswe burundu"],
   [/^Payée par$/, "Carishwe na"],
   [/^Annulée par$/, "Cahagaritswe na"],
   [/^\+ (.+) AED de frais$/, "+ $1 AED y'ikiguzi"],
@@ -2218,6 +2226,19 @@ async function activateUser(id){
   await sb.rpc('admin_confirm_user', { target:id });
   const p = profileById(id);
   toast(`Accès donné à ${p ? p.nom : "l'utilisateur"}`);
+}
+async function deleteUserForever(id){
+  const u = (state.profilesAll||state.profiles).find(x=>x.id===id); if(!u) return;
+  const R = state.raw || state;
+  const nTx = R.transactions.filter(t=>t.agent_id===id).length, nVs = R.versements.filter(v=>v.agent_id===id).length, nC = R.comptes.filter(c=>c.proprietaire_id===id).length;
+  const what = [nTx ? `${nTx} transaction(s)` : '', nVs ? `${nVs} envoi(s)` : '', nC ? `${nC} compte(s) de Bujumbura` : ''].filter(Boolean).join(', ');
+  if(!ask(`Supprimer définitivement ${u.nom} (${u.email||''}) ?${what ? `\n\nSeront aussi supprimés : ${what}.` : ''}\n\nSon accès est effacé : il devra se réinscrire pour revenir. Une sauvegarde est faite avant.`)) return;
+  const conf = askText(`Pour confirmer, tapez SUPPRIMER`);
+  if(String(conf||'').trim().toUpperCase() !== 'SUPPRIMER'){ toast('Rien n\'a été supprimé', 'bad'); return; }
+  const { error } = await sb.rpc('admin_delete_user', { target:id });
+  if(error){ toast(error.message, 'bad'); return; }
+  await loadAll();
+  toast(`${u.nom} a été supprimé définitivement`);
 }
 function setAgentValidateur(id, v){
   const p = (state.profilesAll||[]).find(x=>x.id===id), vv = (state.profilesAll||[]).find(x=>x.id===v);
@@ -4351,6 +4372,7 @@ function pageUsers(){
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
       <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>
+      <button class="btn ghost sm" style="color:var(--bad);" onclick="deleteUserForever('${u.id}')">${ic('trash')}Supprimer définitivement</button>
       ${u.role==='ADMIN' ? `<button class="btn ${u.voit_utilisateurs ? 'good' : 'ghost'} sm" onclick="toggleVoitUsers('${u.id}')" title="Voir la page Utilisateurs">${ic('users')}${u.voit_utilisateurs ? 'Voit les utilisateurs' : 'Ne voit pas les utilisateurs'}</button>` : ''}`;
   return `
     <div class="pagehead"><div><h1>Utilisateurs</h1><p>Donnez ou retirez l'accès à l'application.</p></div></div>
