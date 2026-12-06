@@ -2909,7 +2909,7 @@ function guessCompte(t){
 }
 function compteOptions(sel, withNone, total){
   return (total ? `<option value="" ${!sel?'selected':''}>Compte total : ${fmt(soldeTotal(),0)} BIF (moyen différent de mes comptes)</option>` : withNone ? `<option value="">— Ne pas déduire d'un compte —</option>` : '') +
-    comptesActifs().map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nom)} (${fmt(compteSolde(c),0)} BIF)</option>`).join('');
+    comptesActifs().map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nom)}${isSuper() && validateurs().length > 1 ? ` · ${esc(ownerName(c))}` : ''} (${fmt(compteSolde(c),0)} BIF)</option>`).join('');
 }
 
 function pageComptes(){
