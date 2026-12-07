@@ -718,6 +718,9 @@ const EN_RX = [
 ];
 
 Object.assign(EN, {
+  'Paiement sans comptes':'Payment without accounts','Paiement avec comptes':'Payment with accounts','Paiement simple retiré':'Simple payment removed','Paiement simple autorisé':'Simple payment allowed',
+});
+Object.assign(EN, {
   "Corriger l'envoi":'Correct the transfer','déclaré':'declared','Aucune transaction':'No transaction',
   "Cochez les transactions réellement couvertes par cet envoi. Celles que vous décochez reviennent chez l'agent.":'Tick the transactions this transfer really covers. Unticked ones go back to the agent.',
   "Message à l'agent : ce que vous avez changé et pourquoi":'Message to the agent: what you changed and why',
@@ -1026,6 +1029,10 @@ EN_RX.push(
 );
 /* Français → Ikirundi. Ce qui n'est pas traduit reste en français. */
 const RN = {
+"Paiement sans comptes": "Kuriha hatavuzwe konte",
+"Paiement avec comptes": "Kuriha havuzwe konte",
+"Paiement simple retiré": "Ukuriha koroshe kwakuweho",
+"Paiement simple autorisé": "Ukuriha koroshe kwemewe",
 "Corriger l'envoi": "Kosora irungika",
 "déclaré": "ivyanditswe",
 "Message à l'agent : ce que vous avez changé et pourquoi": "Ubutumwa ku mukozi: ivyo wahinduye n'igituma",
@@ -2193,7 +2200,20 @@ async function updateTransaction(id, fields){
   const patch = {}; changed.forEach(k=>patch[k]=fields[k]);
   return run(sb.from('transactions').update(patch).eq('id', id), 'Transaction modifiée');
 }
+/* right given by a super admin to one validator: confirm a payment without saying from which account */
+function paiementSimple(){ return isBuja() && !!(state.profile && state.profile.paiement_simple); }
+function togglePaiementSimple(id){
+  const u = (state.profilesAll||state.profiles).find(x=>x.id===id); if(!u) return;
+  if(!ask(u.paiement_simple ? `${u.nom} devra de nouveau indiquer de quel compte part chaque paiement. Continuer ?` : `Autoriser ${u.nom} à valider les paiements des bénéficiaires sans indiquer les comptes ?`)) return;
+  run(sb.from('profiles').update({ paiement_simple: !u.paiement_simple }).eq('id', id), u.paiement_simple ? 'Paiement simple retiré' : 'Paiement simple autorisé');
+}
 function markPayee(id){
+  if(paiementSimple()){
+    const t = state.transactions.find(x=>x.id===id);
+    if(!ask(`Confirmer que ${t ? t.beneficiaire : 'le bénéficiaire'} a reçu ${t ? fmt(t.montant_bif,0)+' BIF' : 'son argent'} ?`)) return;
+    run(sb.from('transactions').update({ statut:'PAYEE', valide_par: state.profile.nom, valide_le: new Date().toISOString(), paye_depuis:null, paye_sans_compte:true }).eq('id', id), 'Transaction marquée payée');
+    return;
+  }
   if(isBuja() && aPlacer() > 0){ toast(`Placez d'abord les ${fmt(aPlacer(),0)} BIF payés sur le Compte total`, 'bad'); openPlacement(); return; }
   if(!state.comptesErr && comptesActifs().length){ openModal('pay', id); return; }
   if(isBuja()){ toast("Ajoutez d'abord vos comptes dans « Mes comptes » : chaque paiement est retiré du compte utilisé.", 'bad'); setPage('comptes'); return; }
@@ -2204,7 +2224,7 @@ function markPayee(id){
 function markAttente(id){
   if(!ask('Remettre cette transaction « à payer » ?')) return;
   const patch = { statut:'EN_ATTENTE', valide_par:null, valide_le:null };
-  if(!state.comptesErr){ patch.paye_depuis = null; patch.frais_paiement_bif = 0; patch.frais_paiement_note = null; patch.frais_paiement_qui = 'NOUS'; }
+  if(!state.comptesErr){ patch.paye_depuis = null; patch.frais_paiement_bif = 0; patch.frais_paiement_note = null; patch.frais_paiement_qui = 'NOUS'; patch.paye_sans_compte = false; }
   (async ()=>{
     if(state.calebMv.some(m=>m.transaction_id===id)){
       const { error } = await sb.from('caleb_mouvements').delete().eq('transaction_id', id);
@@ -3010,7 +3030,7 @@ function comptesDepuis(){ return state.comptes.length ? state.comptes.map(c=>c.c
 /* beneficiaries paid since the accounts exist without a specific account: they come off the "Compte total" */
 function paiementsTotal(){
   const since = comptesDepuis(); if(!since) return [];
-  return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && mesPaiements(t) && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
+  return state.transactions.filter(t=>t.statut==='PAYEE' && !t.paye_depuis && !t.paye_sans_compte && mesPaiements(t) && (t.valide_le||'') >= since && !state.calebMv.some(m=>m.transaction_id===t.id));
 }
 function feesOnUs(t){ return t.frais_paiement_qui==='BENEF' ? 0 : (+t.frais_paiement_bif||0); }
 function coutPaiement(t){ return (+t.montant_bif||0) + feesOnUs(t); }
@@ -4521,6 +4541,7 @@ function pageUsers(){
       <button class="btn ghost sm" onclick="renameUser('${u.id}')">${ic('edit')}Renommer</button>
       <button class="btn ghost sm" onclick="resetUserPassword('${u.id}')">${ic('key')}Mot de passe</button>
       <button class="btn ghost sm" onclick="toggleUserStatut('${u.id}')">${u.statut==='actif'?'Désactiver':'Réactiver'}</button>
+      ${u.role==='BUJA' ? `<button class="btn ${u.paiement_simple ? 'good' : 'ghost'} sm" onclick="togglePaiementSimple('${u.id}')">${ic('send')}${u.paiement_simple ? 'Paiement sans comptes' : 'Paiement avec comptes'}</button>` : ''}
       ${u.role==='BUJA' ? `<button class="btn ${u.voit_argent ? 'good' : 'ghost'} sm" onclick="toggleVoitArgent('${u.id}')">${ic('trend')}${u.voit_argent ? 'Voit AED et profits' : 'Ne voit pas AED ni profits'}</button>` : ''}
       ${u.role==='BUJA' ? `<button class="btn ${u.comptes_libres ? 'good' : 'ghost'} sm" onclick="toggleComptesLibres('${u.id}')">${ic('wallet')}${u.comptes_libres ? 'Comptes sans validation' : 'Comptes avec validation'}</button>` : ''}
       <button class="btn ghost sm" style="color:var(--bad);" onclick="deleteUserForever('${u.id}')">${ic('trash')}Supprimer définitivement</button>
